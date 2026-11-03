@@ -1,0 +1,1485 @@
+diff --git a/README.md b/README.md
+index c5a9056..e3d558c 100644
+--- a/README.md
++++ b/README.md
+@@ -64,3 +64,14 @@ file must be safe for anyone to read.
+   bundled into the frontend. Never put secrets in a `VITE_` variable.
+ - **Server-only:** `CLERK_SECRET_KEY`, `MONGODB_URI`, `MONGODB_DB_NAME`, `ADMIN_CLERK_USER_IDS`.
+   These belong in your local `.env` and in the Render service settings only.
++
++## Live marine conditions
++
++`GET /api/marine?beachId=rushikonda|rk-beach` returns modelled wave height, wave period and sea-surface
++temperature from the Open-Meteo Marine API. These are **model forecasts, not sensor observations**, and
++not a safety assessment. The server reuses a stored `marine_observations` record for 10 minutes, otherwise
++calls the provider (10 s timeout) and stores the result. If the provider fails it returns the last stored
++record flagged `fallback` (and `stale` after 3 h of model age), or HTTP 503 with no values. Missing fields
++stay `null`. Optional `CORS_ALLOWED_ORIGINS` (comma separated) allows extra browser origins.
++
++`vercel.json` rewrites non-API paths to `index.html` so `/dashboard` works on direct visits.
+diff --git a/api/marine.ts b/api/marine.ts
+new file mode 100644
+index 0000000..3deb7e8
+--- /dev/null
++++ b/api/marine.ts
+@@ -0,0 +1,87 @@
++import type { VercelRequest, VercelResponse } from '@vercel/node';
++import { getMarineBeach } from '../server/marine/beaches.js';
++import { fetchMarineConditions } from '../server/marine/openMeteo.js';
++import {
++  createMarineService,
++  withTimeout,
++} from '../server/marine/service.js';
++import type { MarineConditions } from '../server/types/marine.js';
++
++const DB_TIMEOUT_MS = 5_000;
++
++// Storage is loaded lazily so that a missing or unreachable database degrades
++// to "live data, not persisted" instead of failing every request.
++async function loadStorage() {
++  return import('../server/services/marineStorage.js');
++}
++
++const defaultService = createMarineService({
++  resolveBeach: getMarineBeach,
++  fetchFresh: fetchMarineConditions,
++  loadLatest: async (beachId) => {
++    const storage = await loadStorage();
++    return withTimeout(
++      storage.getLatestMarineConditions(beachId),
++      DB_TIMEOUT_MS,
++      'MongoDB read',
++    ) as Promise<MarineConditions | null>;
++  },
++  save: async (conditions) => {
++    const storage = await loadStorage();
++    await withTimeout(
++      storage.storeMarineConditions(conditions),
++      DB_TIMEOUT_MS,
++      'MongoDB write',
++    );
++  },
++  now: () => Date.now(),
++  log: (message, error) => {
++    // Server logs only. Error details are never sent to the browser.
++    console.error(message, error instanceof Error ? error.message : error);
++  },
++});
++
++function readBeachId(req: VercelRequest): string | null {
++  // Parsed from the URL so it works in Express, Vercel and the Vite dev bridge.
++  try {
++    return new URL(req.url ?? '/', 'http://localhost').searchParams.get(
++      'beachId',
++    );
++  } catch {
++    return null;
++  }
++}
++
++export function createMarineHandler(service: {
++  getConditions: ReturnType<typeof createMarineService>['getConditions'];
++}) {
++  return async function handler(
++    req: VercelRequest,
++    res: VercelResponse,
++  ): Promise<void> {
++    res.setHeader('Cache-Control', 'no-store');
++
++    if (req.method !== 'GET') {
++      res.setHeader('Allow', 'GET');
++      res.status(405).json({ error: 'Method not allowed' });
++      return;
++    }
++
++    try {
++      const result = await service.getConditions(readBeachId(req));
++      res.status(result.httpStatus).json(result.body);
++    } catch (error) {
++      console.error(
++        'GET /api/marine failed:',
++        error instanceof Error ? error.message : error,
++      );
++      res.status(500).json({
++        error: 'marine_data_unavailable',
++        message: 'Marine conditions could not be retrieved.',
++        retryable: true,
++      });
++    }
++  };
++}
++
++export default createMarineHandler(defaultService);
+diff --git a/server/index.ts b/server/index.ts
+index f830841..d662ea7 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -9,6 +9,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
+ 
+ import healthHandler from '../api/health';
+ import meHandler from '../api/me';
++import marineHandler from '../api/marine';
+ import adminRolesHandler from '../api/admin/roles';
+ 
+ const app = express();
+@@ -17,6 +18,11 @@ app.use(express.json());
+ const allowedOrigins = new Set([
+   'https://beach-safety-platform.vercel.app',
+   'http://localhost:5173',
++  // Optional extra origins (for example a Vercel preview or custom domain), comma separated.
++  ...(process.env.CORS_ALLOWED_ORIGINS ?? '')
++    .split(',')
++    .map((origin) => origin.trim())
++    .filter(Boolean),
+ ]);
+ 
+ app.use((req: Request, res: Response, next: NextFunction) => {
+@@ -55,6 +61,7 @@ function adaptVercelHandler(
+ 
+ app.all('/api/health', adaptVercelHandler(healthHandler));
+ app.all('/api/me', adaptVercelHandler(meHandler));
++app.all('/api/marine', adaptVercelHandler(marineHandler));
+ app.all('/api/admin/roles', adaptVercelHandler(adminRolesHandler));
+ 
+ app.get('/', (_req: Request, res: Response) => {
+diff --git a/server/marine/service.ts b/server/marine/service.ts
+new file mode 100644
+index 0000000..f85dee7
+--- /dev/null
++++ b/server/marine/service.ts
+@@ -0,0 +1,313 @@
++import type {
++  BeachCoordinates,
++  MarineConditions,
++} from '../types/marine.js';
++
++/**
++ * Marine conditions service.
++ *
++ * Decides between a recent stored record, a fresh provider call and a
++ * clearly-labelled fallback to older stored data. All I/O is injected so the
++ * decision logic can be tested without a database or network.
++ *
++ * Nothing here invents readings: missing provider fields stay `null`, and when
++ * neither fresh nor stored data exists the result is an explicit error.
++ */
++
++/** Reuse a stored record instead of calling the provider again. */
++export const CACHE_TTL_MS = 10 * 60 * 1000;
++
++/**
++ * Model data older than this is reported as `stale`. This is a data-freshness
++ * rule only. It is not a safety threshold.
++ */
++export const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
++
++/** After a failed provider call, do not retry the provider for this long. */
++export const FAILURE_BACKOFF_MS = 30 * 1000;
++
++export const MARINE_NOTICE =
++  'Modelled forecast values for the surrounding sea area. These are not direct sensor observations, ' +
++  'not a beach safety assessment, and do not detect rip currents or other hazards.';
++
++export const MARINE_UNITS = {
++  waveHeightM: 'm',
++  wavePeriodSeconds: 's',
++  waveDirectionDegrees: '°',
++  windWaveHeightM: 'm',
++  swellWaveHeightM: 'm',
++  swellWavePeriodSeconds: 's',
++  swellWaveDirectionDegrees: '°',
++  seaSurfaceTemperatureC: '°C',
++} as const;
++
++export type MarineCacheState = 'hit' | 'refreshed' | 'fallback';
++
++export interface MarineApiBody {
++  beachId: string;
++  /** `available` = recent model data, `stale` = model time older than STALE_AFTER_MS or unknown. */
++  status: 'available' | 'stale';
++  source: MarineConditions['source'];
++  provenance: MarineConditions['provenance'];
++  attribution: string;
++  notice: string;
++  data: {
++    /** Time the model values are valid for, ISO 8601 UTC. This is not a measurement time. */
++    modelTime: string | null;
++    /** When this server received the values from the provider, ISO 8601 UTC. */
++    fetchedAt: string;
++    /** Seconds since modelTime, or null when modelTime is unknown. */
++    modelAgeSeconds: number | null;
++    /** Seconds since fetchedAt. */
++    fetchedAgeSeconds: number;
++    /** Model grid point used by the provider. It can differ from the beach coordinates. */
++    gridPoint: { latitude: number; longitude: number };
++    waveHeightM: number | null;
++    wavePeriodSeconds: number | null;
++    waveDirectionDegrees: number | null;
++    windWaveHeightM: number | null;
++    swellWaveHeightM: number | null;
++    swellWavePeriodSeconds: number | null;
++    swellWaveDirectionDegrees: number | null;
++    seaSurfaceTemperatureC: number | null;
++  };
++  units: typeof MARINE_UNITS;
++  cache: MarineCacheState;
++  /** Whether the returned record is stored in the database. */
++  persisted: boolean;
++  warning: string | null;
++}
++
++export interface MarineApiError {
++  error: 'unknown_beach' | 'missing_beach_id' | 'marine_data_unavailable';
++  message: string;
++  beachId?: string;
++  retryable: boolean;
++}
++
++export type MarineResult =
++  | { ok: true; httpStatus: 200; body: MarineApiBody }
++  | { ok: false; httpStatus: 400 | 404 | 503; body: MarineApiError };
++
++export interface MarineDeps {
++  resolveBeach(beachId: string): BeachCoordinates | undefined;
++  fetchFresh(beach: BeachCoordinates): Promise<MarineConditions>;
++  loadLatest(beachId: string): Promise<MarineConditions | null>;
++  save(conditions: MarineConditions): Promise<void>;
++  now(): number;
++  log?(message: string, error?: unknown): void;
++}
++
++export function numberOrNull(value: unknown): number | null {
++  return typeof value === 'number' && Number.isFinite(value) ? value : null;
++}
++
++/**
++ * Open-Meteo returns `2026-10-23T12:00` when timezone=UTC, with no zone
++ * suffix. Browsers parse that as local time, so it is normalised to an explicit
++ * UTC ISO string here. Returns null if the value cannot be parsed.
++ */
++export function normalizeUtcTimestamp(value: unknown): string | null {
++  if (typeof value !== 'string' || value.trim() === '') return null;
++
++  let text = value.trim();
++  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
++    text = /T\d{2}:\d{2}$/.test(text) ? `${text}:00Z` : `${text}Z`;
++  }
++
++  const ms = Date.parse(text);
++  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
++}
++
++export function withTimeout<T>(
++  promise: Promise<T>,
++  ms: number,
++  label: string,
++): Promise<T> {
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  const timeout = new Promise<never>((_, reject) => {
++    timer = setTimeout(
++      () => reject(new Error(`${label} timed out after ${ms} ms`)),
++      ms,
++    );
++  });
++
++  return Promise.race([promise, timeout]).finally(() => {
++    if (timer) clearTimeout(timer);
++  });
++}
++
++export function toApiBody(
++  record: MarineConditions,
++  nowMs: number,
++  cache: MarineCacheState,
++  persisted: boolean,
++  warning: string | null,
++): MarineApiBody | null {
++  const fetchedMs = Date.parse(record.fetchedAt);
++  if (Number.isNaN(fetchedMs)) return null;
++
++  const modelTime = normalizeUtcTimestamp(record.observedAt);
++  const modelMs = modelTime ? Date.parse(modelTime) : NaN;
++  const modelAgeMs = Number.isNaN(modelMs) ? null : nowMs - modelMs;
++
++  // Unknown model time is treated as stale rather than assumed fresh.
++  const stale = modelAgeMs === null || modelAgeMs > STALE_AFTER_MS;
++
++  return {
++    beachId: record.beachId,
++    status: stale ? 'stale' : 'available',
++    source: record.source,
++    provenance: record.provenance,
++    attribution: record.attribution,
++    notice: MARINE_NOTICE,
++    data: {
++      modelTime,
++      fetchedAt: new Date(fetchedMs).toISOString(),
++      modelAgeSeconds:
++        modelAgeMs === null ? null : Math.max(0, Math.round(modelAgeMs / 1000)),
++      fetchedAgeSeconds: Math.max(0, Math.round((nowMs - fetchedMs) / 1000)),
++      gridPoint: {
++        latitude: record.coordinates.latitude,
++        longitude: record.coordinates.longitude,
++      },
++      waveHeightM: numberOrNull(record.waveHeightM),
++      wavePeriodSeconds: numberOrNull(record.wavePeriodSeconds),
++      waveDirectionDegrees: numberOrNull(record.waveDirectionDegrees),
++      windWaveHeightM: numberOrNull(record.windWaveHeightM),
++      swellWaveHeightM: numberOrNull(record.swellWaveHeightM),
++      swellWavePeriodSeconds: numberOrNull(record.swellWavePeriodSeconds),
++      swellWaveDirectionDegrees: numberOrNull(record.swellWaveDirectionDegrees),
++      seaSurfaceTemperatureC: numberOrNull(record.seaSurfaceTemperatureC),
++    },
++    units: MARINE_UNITS,
++    cache,
++    persisted,
++    warning,
++  };
++}
++
++export function createMarineService(deps: MarineDeps) {
++  const inFlight = new Map<string, Promise<MarineResult>>();
++  const lastFailureAt = new Map<string, number>();
++
++  const log = (message: string, error?: unknown) => deps.log?.(message, error);
++
++  function unavailable(beachId: string): MarineResult {
++    return {
++      ok: false,
++      httpStatus: 503,
++      body: {
++        error: 'marine_data_unavailable',
++        message:
++          'Marine conditions are temporarily unavailable. No stored data exists for this beach and the provider could not be reached.',
++        beachId,
++        retryable: true,
++      },
++    };
++  }
++
++  async function resolve(beach: BeachCoordinates): Promise<MarineResult> {
++    const { beachId } = beach;
++
++    let stored: MarineConditions | null = null;
++    let storageReadable = true;
++
++    try {
++      stored = await deps.loadLatest(beachId);
++    } catch (error) {
++      storageReadable = false;
++      log(`marine: could not read stored record for ${beachId}`, error);
++    }
++
++    const storedFetchedMs = stored ? Date.parse(stored.fetchedAt) : NaN;
++    if (stored && Number.isNaN(storedFetchedMs)) stored = null;
++
++    // 1. Recent stored record: no upstream call.
++    if (stored && deps.now() - storedFetchedMs < CACHE_TTL_MS) {
++      const body = toApiBody(stored, deps.now(), 'hit', true, null);
++      if (body) return { ok: true, httpStatus: 200, body };
++    }
++
++    // 2. Try the provider unless it failed very recently.
++    const lastFailure = lastFailureAt.get(beachId);
++    const backingOff =
++      lastFailure !== undefined && deps.now() - lastFailure < FAILURE_BACKOFF_MS;
++
++    if (!backingOff) {
++      try {
++        const fresh = await deps.fetchFresh(beach);
++        lastFailureAt.delete(beachId);
++
++        let persisted = true;
++        let warning: string | null = null;
++        try {
++          await deps.save(fresh);
++        } catch (error) {
++          persisted = false;
++          warning =
++            'Live data was retrieved but could not be saved to the database.';
++          log(`marine: could not store record for ${beachId}`, error);
++        }
++
++        const body = toApiBody(fresh, deps.now(), 'refreshed', persisted, warning);
++        if (body) return { ok: true, httpStatus: 200, body };
++      } catch (error) {
++        lastFailureAt.set(beachId, deps.now());
++        log(`marine: provider fetch failed for ${beachId}`, error);
++      }
++    }
++
++    // 3. Fall back to older stored data, clearly flagged. Never fabricate.
++    if (stored) {
++      const warning = storageReadable
++        ? 'Live refresh failed. Showing the most recent stored model data.'
++        : 'Live refresh failed.';
++      const body = toApiBody(stored, deps.now(), 'fallback', true, warning);
++      if (body) return { ok: true, httpStatus: 200, body };
++    }
++
++    return unavailable(beachId);
++  }
++
++  async function getConditions(
++    beachId: string | null | undefined,
++  ): Promise<MarineResult> {
++    if (!beachId) {
++      return {
++        ok: false,
++        httpStatus: 400,
++        body: {
++          error: 'missing_beach_id',
++          message: 'Query parameter "beachId" is required.',
++          retryable: false,
++        },
++      };
++    }
++
++    const beach = deps.resolveBeach(beachId);
++    if (!beach) {
++      return {
++        ok: false,
++        httpStatus: 404,
++        body: {
++          error: 'unknown_beach',
++          message: 'Marine conditions are not configured for this beach.',
++          beachId,
++          retryable: false,
++        },
++      };
++    }
++
++    const existing = inFlight.get(beach.beachId);
++    if (existing) return existing;
++
++    const pending = resolve(beach).finally(() => {
++      inFlight.delete(beach.beachId);
++    });
++    inFlight.set(beach.beachId, pending);
++    return pending;
++  }
++
++  return { getConditions };
++}
+diff --git a/src/features/monitoring/MonitoringPage.tsx b/src/features/monitoring/MonitoringPage.tsx
+index 13b7973..4a9dabe 100644
+--- a/src/features/monitoring/MonitoringPage.tsx
++++ b/src/features/monitoring/MonitoringPage.tsx
+@@ -1,6 +1,7 @@
+ import { useState } from 'react';
+ import { BEACHES, DEFAULT_BEACH_ID } from '../../data/beaches';
+ import type { HealthState } from '../../hooks/useApiHealth';
++import { useMarineConditions } from '../../hooks/useMarineConditions';
+ import type { BeachId, MapStatus } from '../../types/monitoring';
+ import { CoastalMap } from './CoastalMap';
+ import {
+@@ -18,6 +19,7 @@ export function MonitoringPage({ health }: { health: HealthState }) {
+   const [beachId, setBeachId] = useState<BeachId>(DEFAULT_BEACH_ID);
+   const [showSimulated, setShowSimulated] = useState(false);
+   const [mapStatus, setMapStatus] = useState<MapStatus>('loading');
++  const { state: marine, retry } = useMarineConditions(beachId);
+ 
+   const beach = BEACHES.find((item) => item.id === beachId) ?? BEACHES[0];
+ 
+@@ -69,7 +71,7 @@ export function MonitoringPage({ health }: { health: HealthState }) {
+ 
+       {showSimulated && <SimulatedBanner beach={beach} />}
+ 
+-      <EnvironmentStrip beach={beach} showSimulated={showSimulated} />
++      <EnvironmentStrip beach={beach} showSimulated={showSimulated} marine={marine} onRetry={retry} />
+ 
+       <div className="cc-workspace">
+         <section className="cc-panel cc-panel--map" aria-labelledby="map-heading">
+@@ -93,7 +95,7 @@ export function MonitoringPage({ health }: { health: HealthState }) {
+         </aside>
+       </div>
+ 
+-      <DataSourcesPanel mapStatus={mapStatus} />
++      <DataSourcesPanel mapStatus={mapStatus} marine={marine} />
+ 
+       <PageFooter health={health} />
+     </div>
+diff --git a/src/features/monitoring/panels.tsx b/src/features/monitoring/panels.tsx
+index 3c82037..cb6dd4b 100644
+--- a/src/features/monitoring/panels.tsx
++++ b/src/features/monitoring/panels.tsx
+@@ -1,8 +1,9 @@
+-import type { ReactNode } from 'react';
++import { useEffect, useState, type ReactNode } from 'react';
+ import { DataBadge } from '../../components/ui/DataBadge';
+ import { RiskIcon } from '../../components/ui/icons';
+ import { SIMULATED_ENVIRONMENT, SIMULATED_INCIDENTS, SIMULATED_ZONES } from '../../data/demo';
+ import type { HealthState } from '../../hooks/useApiHealth';
++import type { MarineApiResponse, MarineState } from '../../types/marine';
+ import type { Beach, MapStatus, MetricId, RiskLevel } from '../../types/monitoring';
+ 
+ const RISK_LABELS: Record<RiskLevel, string> = {
+@@ -28,10 +29,11 @@ const METRICS: readonly { id: MetricId; label: string; symbol: string; unit: str
+   { id: 'sea-temperature', label: 'Sea surface temperature', symbol: 'SST', unit: '°C' },
+ ];
+ 
+-type SourceRow = { name: string; provider: string; kind: 'basemap' | 'unconnected' };
++type SourceRow = { name: string; provider: string; kind: 'basemap' | 'marine' | 'unconnected' };
+ 
+ const DATA_SOURCES: readonly SourceRow[] = [
+   { name: 'Basemap and coastal geography', provider: 'OpenStreetMap', kind: 'basemap' },
++  { name: 'Wave and sea-temperature forecast model', provider: 'Open-Meteo Marine API', kind: 'marine' },
+   { name: 'Oceanographic and weather model', provider: 'INCOIS / ECMWF', kind: 'unconnected' },
+   { name: 'Official weather and cyclone advisories', provider: 'IMD', kind: 'unconnected' },
+   { name: 'Authority hazard overrides and beach flags', provider: 'Authority entry', kind: 'unconnected' },
+@@ -105,7 +107,166 @@ export function SimulatedBanner({ beach }: { beach: Beach }) {
+   );
+ }
+ 
+-export function EnvironmentStrip({ beach, showSimulated }: { beach: Beach; showSimulated: boolean }) {
++/** Re-renders periodically so displayed data ages keep counting while the page is open. */
++function useNow(intervalMs = 30_000): number {
++  const [now, setNow] = useState(() => Date.now());
++  useEffect(() => {
++    const timer = setInterval(() => setNow(Date.now()), intervalMs);
++    return () => clearInterval(timer);
++  }, [intervalMs]);
++  return now;
++}
++
++// Mirrors the server's data-freshness rule (server/marine/service.ts). Not a safety threshold.
++const STALE_AFTER_SECONDS = 3 * 60 * 60;
++
++function formatAge(seconds: number): string {
++  if (seconds < 90) return 'under 2 min';
++  const minutes = Math.round(seconds / 60);
++  if (minutes < 120) return `${minutes} min`;
++  const hours = Math.floor(minutes / 60);
++  const rest = minutes % 60;
++  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
++}
++
++function formatTime(iso: string | null): string {
++  if (!iso) return 'unknown';
++  const date = new Date(iso);
++  if (Number.isNaN(date.getTime())) return 'unknown';
++  const utc = date.toISOString().slice(0, 16).replace('T', ' ');
++  const ist = date.toLocaleString('en-GB', {
++    timeZone: 'Asia/Kolkata',
++    day: '2-digit',
++    month: 'short',
++    hour: '2-digit',
++    minute: '2-digit',
++    hour12: false,
++  });
++  return `${utc} UTC (${ist} IST)`;
++}
++
++type LiveReading = { value: string; unit: string } | null;
++
++function liveReading(
++  metric: MetricId,
++  data: MarineApiResponse['data'] | null,
++): LiveReading {
++  if (!data) return null;
++  const pick = (value: number | null, unit: string): LiveReading =>
++    value === null ? null : { value: value.toFixed(1), unit };
++  switch (metric) {
++    case 'wave-height':
++      return pick(data.waveHeightM, 'm');
++    case 'wave-period':
++      return pick(data.wavePeriodSeconds, 's');
++    case 'sea-temperature':
++      return pick(data.seaSurfaceTemperatureC, '°C');
++    default:
++      // The marine feed does not provide wind. It is never filled in with a guess.
++      return null;
++  }
++}
++
++function LiveStatusBar({
++  marine,
++  onRetry,
++  now,
++}: {
++  marine: MarineState;
++  onRetry: () => void;
++  now: number;
++}) {
++  if (marine.kind === 'not-configured') {
++    return (
++      <div className="cc-livebar cc-livebar--warn" role="status">
++        <p>
++          <strong>Live marine data is not configured.</strong> The API address (VITE_API_BASE_URL) is
++          not set in this build, so no request was made.
++        </p>
++      </div>
++    );
++  }
++
++  if (marine.kind === 'loading') {
++    return (
++      <div className="cc-livebar" role="status">
++        <p>
++          <strong>Loading marine conditions…</strong>
++          {marine.slow ? ' The API may be starting up, which can take up to a minute.' : ''}
++        </p>
++      </div>
++    );
++  }
++
++  if (marine.kind === 'error') {
++    return (
++      <div className="cc-livebar cc-livebar--warn" role="alert">
++        <p>
++          <strong>Live marine conditions are unavailable.</strong> {marine.message} No values are
++          shown, and demo values are not substituted.
++        </p>
++        {marine.retryable && (
++          <button type="button" className="cc-livebar__btn" onClick={onRetry}>
++            Retry
++          </button>
++        )}
++      </div>
++    );
++  }
++
++  const { response, receivedAt } = marine;
++  const elapsed = Math.max(0, Math.round((now - receivedAt) / 1000));
++  const modelAge =
++    response.data.modelAgeSeconds === null ? null : response.data.modelAgeSeconds + elapsed;
++  const stale =
++    response.status === 'stale' || modelAge === null || modelAge > STALE_AFTER_SECONDS;
++
++  return (
++    <div className={stale || response.warning ? 'cc-livebar cc-livebar--warn' : 'cc-livebar'} role="status">
++      <div className="cc-livebar__text">
++        {stale && (
++          <p>
++            <strong>Stale data.</strong>{' '}
++            {modelAge === null
++              ? 'The model time is unknown, so these values cannot be treated as current.'
++              : `These model values are ${formatAge(modelAge)} old.`}
++          </p>
++        )}
++        {response.warning && <p>{response.warning}</p>}
++        <p className="cc-livebar__meta">
++          Model time: {formatTime(response.data.modelTime)}
++          {modelAge !== null && !stale ? ` · ${formatAge(modelAge)} ago` : ''}
++          <br />
++          Retrieved by server: {formatTime(response.data.fetchedAt)} ·{' '}
++          {response.cache === 'hit'
++            ? 'recent stored record'
++            : response.cache === 'refreshed'
++              ? 'fresh from provider'
++              : 'older stored record'}
++          {response.persisted ? '' : ' · not saved to database'}
++        </p>
++      </div>
++      <button type="button" className="cc-livebar__btn" onClick={onRetry}>
++        Refresh
++      </button>
++    </div>
++  );
++}
++
++export function EnvironmentStrip({
++  beach,
++  showSimulated,
++  marine,
++  onRetry,
++}: {
++  beach: Beach;
++  showSimulated: boolean;
++  marine: MarineState;
++  onRetry: () => void;
++}) {
++  const now = useNow();
++  const liveData = marine.kind === 'ready' ? marine.response.data : null;
++
+   return (
+     <section className="cc-env" aria-labelledby="env-heading">
+       <header className="cc-env__head">
+@@ -114,35 +275,93 @@ export function EnvironmentStrip({ beach, showSimulated }: { beach: Beach; showS
+         </h2>
+         <span className="cc-panel__meta">{beach.name}</span>
+         <p className="cc-env__note">
+-          When connected: regional forecast model, several kilometres resolution. Values describe the
+-          whole beach area, not individual zones.
++          Modelled forecast for the surrounding sea area (several kilometres resolution), not a sensor
++          reading at the beach. Values describe the whole beach area, not individual zones, and are
++          not a safety assessment.
+         </p>
+       </header>
++
++      <LiveStatusBar marine={marine} onRetry={onRetry} now={now} />
++
+       <ul className="cc-env__grid">
+         {METRICS.map((metric) => {
+-          const sample = showSimulated ? SIMULATED_ENVIRONMENT[metric.id] : undefined;
++          const reading = liveReading(metric.id, liveData);
++          const isWind = metric.id === 'wind-speed';
++          let empty = 'No data';
++          if (marine.kind === 'loading') empty = 'Loading…';
++          else if (marine.kind === 'ready' && !isWind) empty = 'Not reported';
+           return (
+-            <li key={metric.id} className={sample ? 'cc-metric is-sim' : 'cc-metric'}>
++            <li key={metric.id} className="cc-metric">
+               <div className="cc-metric__top">
+                 <span className="cc-metric__label">{metric.label}</span>
+                 <span className="cc-metric__sym">{metric.symbol}</span>
+               </div>
+-              {sample ? (
++              {reading ? (
+                 <p className="cc-metric__value">
+-                  {sample.value}
+-                  <span className="cc-metric__unit">{sample.unit}</span>
++                  {reading.value}
++                  <span className="cc-metric__unit">{reading.unit}</span>
+                 </p>
+               ) : (
+-                <p className="cc-metric__value cc-metric__value--empty">No data</p>
++                <p className="cc-metric__value cc-metric__value--empty">{empty}</p>
+               )}
+               <div className="cc-metric__foot">
+-                <DataBadge provenance={sample ? 'simulated' : 'unavailable'} />
+-                <span className="cc-metric__src">{sample ? 'Sample value' : 'Feed disconnected'}</span>
++                <DataBadge provenance={reading ? 'live-model' : 'unavailable'} />
++                <span className="cc-metric__src">
++                  {reading
++                    ? 'Modelled forecast'
++                    : isWind
++                      ? 'Not in marine feed'
++                      : marine.kind === 'ready'
++                        ? 'Missing from provider'
++                        : 'Feed unavailable'}
++                </span>
+               </div>
+             </li>
+           );
+         })}
+       </ul>
++
++      {marine.kind === 'ready' && (
++        <p className="cc-env__attrib">
++          Source: {marine.response.attribution} (
++          <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
++            open-meteo.com
++          </a>
++          ). Model grid point {marine.response.data.gridPoint.latitude.toFixed(2)}° N,{' '}
++          {marine.response.data.gridPoint.longitude.toFixed(2)}° E. Wave direction and swell detail are
++          stored but not displayed here.
++        </p>
++      )}
++
++      {showSimulated && (
++        <div className="cc-env__sim">
++          <div className="cc-env__simhead">
++            <DataBadge provenance="simulated" />
++            <span>Sample values for demonstration. Not measurements, and unrelated to the live values above.</span>
++          </div>
++          <ul className="cc-env__grid">
++            {METRICS.map((metric) => {
++              const sample = SIMULATED_ENVIRONMENT[metric.id];
++              return (
++                <li key={metric.id} className="cc-metric is-sim">
++                  <div className="cc-metric__top">
++                    <span className="cc-metric__label">{metric.label}</span>
++                    <span className="cc-metric__sym">{metric.symbol}</span>
++                  </div>
++                  <p className="cc-metric__value">
++                    {sample.value}
++                    <span className="cc-metric__unit">{sample.unit}</span>
++                  </p>
++                  <div className="cc-metric__foot">
++                    <DataBadge provenance="simulated" />
++                    <span className="cc-metric__src">Sample value</span>
++                  </div>
++                </li>
++              );
++            })}
++          </ul>
++        </div>
++      )}
+     </section>
+   );
+ }
+@@ -239,15 +458,29 @@ export function RiskLegend() {
+   );
+ }
+ 
+-function sourceStatus(row: SourceRow, mapStatus: MapStatus): { label: string; tone: 'ok' | 'off' | 'warn' } {
++function sourceStatus(
++  row: SourceRow,
++  mapStatus: MapStatus,
++  marine: MarineState,
++): { label: string; tone: 'ok' | 'off' | 'warn' } {
+   if (row.kind === 'unconnected') return { label: 'Not connected', tone: 'off' };
++  if (row.kind === 'marine') {
++    if (marine.kind === 'ready') {
++      return marine.response.status === 'stale' || marine.response.warning
++        ? { label: 'Stale or fallback', tone: 'warn' }
++        : { label: 'Data received', tone: 'ok' };
++    }
++    if (marine.kind === 'error') return { label: 'Unavailable', tone: 'warn' };
++    if (marine.kind === 'not-configured') return { label: 'Not configured', tone: 'off' };
++    return { label: 'Checking', tone: 'off' };
++  }
+   // The basemap is the only source the app can observe: it reports from real tile responses.
+   if (mapStatus === 'ready') return { label: 'Tiles responding', tone: 'ok' };
+   if (mapStatus === 'unavailable') return { label: 'Unavailable', tone: 'warn' };
+   return { label: 'Checking', tone: 'off' };
+ }
+ 
+-export function DataSourcesPanel({ mapStatus }: { mapStatus: MapStatus }) {
++export function DataSourcesPanel({ mapStatus, marine }: { mapStatus: MapStatus; marine: MarineState }) {
+   return (
+     <Panel id="sources-heading" title="Data ingestion" meta="Connection state is verified, not assumed">
+       <div className="cc-tablewrap">
+@@ -261,7 +494,7 @@ export function DataSourcesPanel({ mapStatus }: { mapStatus: MapStatus }) {
+           </thead>
+           <tbody>
+             {DATA_SOURCES.map((row) => {
+-              const status = sourceStatus(row, mapStatus);
++              const status = sourceStatus(row, mapStatus, marine);
+               return (
+                 <tr key={row.name}>
+                   <th scope="row">{row.name}</th>
+diff --git a/src/hooks/useMarineConditions.ts b/src/hooks/useMarineConditions.ts
+new file mode 100644
+index 0000000..bd39c85
+--- /dev/null
++++ b/src/hooks/useMarineConditions.ts
+@@ -0,0 +1,169 @@
++import { useCallback, useEffect, useState } from 'react';
++import { API_BASE_URL } from '../lib/apiBase';
++import type { BeachId } from '../types/monitoring';
++import type { MarineApiResponse, MarineState } from '../types/marine';
++
++// The API may be starting up, so the first request is allowed to take a while.
++const REQUEST_TIMEOUT_MS = 45_000;
++const SLOW_AFTER_MS = 6_000;
++// Matches the server cache window: refreshing sooner would just return the stored record.
++const AUTO_REFRESH_MS = 10 * 60 * 1000;
++
++type Settled = Extract<MarineState, { kind: 'ready' | 'error' }>;
++
++class ApiProblem extends Error {
++  retryable: boolean;
++  constructor(message: string, retryable: boolean) {
++    super(message);
++    this.retryable = retryable;
++  }
++}
++
++function isMarineResponse(value: unknown): value is MarineApiResponse {
++  if (typeof value !== 'object' || value === null) return false;
++  const body = value as Partial<MarineApiResponse>;
++  return (
++    typeof body.beachId === 'string' &&
++    typeof body.data === 'object' &&
++    body.data !== null &&
++    typeof body.data.fetchedAt === 'string'
++  );
++}
++
++async function requestMarine(
++  beachId: BeachId,
++  signal: AbortSignal,
++): Promise<MarineApiResponse> {
++  const response = await fetch(
++    `${API_BASE_URL}/api/marine?beachId=${encodeURIComponent(beachId)}`,
++    { signal, headers: { Accept: 'application/json' } },
++  );
++
++  let body: unknown = null;
++  try {
++    body = await response.json();
++  } catch {
++    body = null;
++  }
++
++  if (!response.ok) {
++    const apiError = body as { message?: string; retryable?: boolean } | null;
++    throw new ApiProblem(
++      apiError?.message ?? `The API answered with HTTP ${response.status}.`,
++      apiError?.retryable ?? response.status >= 500,
++    );
++  }
++  if (!isMarineResponse(body) || body.beachId !== beachId) {
++    throw new ApiProblem('The API returned an unexpected response.', true);
++  }
++  return body;
++}
++
++function describeError(error: unknown, timedOut: boolean): Settled {
++  if (timedOut) {
++    return { kind: 'error', message: 'The API did not respond in time.', retryable: true };
++  }
++  if (error instanceof ApiProblem) {
++    return { kind: 'error', message: error.message, retryable: error.retryable };
++  }
++  return { kind: 'error', message: 'Could not reach the API.', retryable: true };
++}
++
++/**
++ * Loads modelled marine conditions for one beach from the API.
++ * Never substitutes demo or browser-cached values: a failed load becomes an error state.
++ * A failed background refresh keeps the last real response on screen, so its age keeps showing.
++ */
++export function useMarineConditions(beachId: BeachId): {
++  state: MarineState;
++  retry: () => void;
++} {
++  const [attempt, setAttempt] = useState(0);
++  const runKey = `${beachId}:${attempt}`;
++  const [settled, setSettled] = useState<{ beachId: BeachId; value: Settled } | null>(null);
++  const [slowKey, setSlowKey] = useState<string | null>(null);
++
++  const retry = useCallback(() => {
++    setSettled(null);
++    setAttempt((n) => n + 1);
++  }, []);
++
++  useEffect(() => {
++    if (!API_BASE_URL) return;
++
++    const controller = new AbortController();
++    let timedOut = false;
++
++    const slowTimer = setTimeout(() => setSlowKey(runKey), SLOW_AFTER_MS);
++    const abortTimer = setTimeout(() => {
++      timedOut = true;
++      controller.abort();
++    }, REQUEST_TIMEOUT_MS);
++
++    requestMarine(beachId, controller.signal)
++      .then((response) =>
++        setSettled({
++          beachId,
++          value: { kind: 'ready', response, receivedAt: Date.now() },
++        }),
++      )
++      .catch((error: unknown) => {
++        if (controller.signal.aborted && !timedOut) return; // unmounted or beach changed
++        setSettled({ beachId, value: describeError(error, timedOut) });
++      })
++      .finally(() => {
++        clearTimeout(slowTimer);
++        clearTimeout(abortTimer);
++      });
++
++    return () => {
++      controller.abort();
++      clearTimeout(slowTimer);
++      clearTimeout(abortTimer);
++    };
++  }, [beachId, runKey]);
++
++  // Background refresh while the tab is visible. Failures here keep the previous data.
++  useEffect(() => {
++    if (!API_BASE_URL) return;
++
++    let controller: AbortController | null = null;
++
++    const timer = setInterval(() => {
++      if (document.visibilityState !== 'visible') return;
++      controller?.abort();
++      const current = new AbortController();
++      controller = current;
++      const abortTimer = setTimeout(() => current.abort(), REQUEST_TIMEOUT_MS);
++
++      requestMarine(beachId, current.signal)
++        .then((response) =>
++          setSettled({
++            beachId,
++            value: { kind: 'ready', response, receivedAt: Date.now() },
++          }),
++        )
++        .catch(() => {
++          /* keep showing the last real data; its age is displayed */
++        })
++        .finally(() => clearTimeout(abortTimer));
++    }, AUTO_REFRESH_MS);
++
++    return () => {
++      clearInterval(timer);
++      controller?.abort();
++    };
++  }, [beachId]);
++
++  let state: MarineState;
++  if (!API_BASE_URL) {
++    state = { kind: 'not-configured' };
++  } else if (settled && settled.beachId === beachId) {
++    state = settled.value;
++  } else {
++    // Values for a different beach are never shown while this one loads.
++    state = { kind: 'loading', slow: slowKey === runKey };
++  }
++
++  return { state, retry };
++}
+diff --git a/src/lib/apiBase.ts b/src/lib/apiBase.ts
+new file mode 100644
+index 0000000..a47888f
+--- /dev/null
++++ b/src/lib/apiBase.ts
+@@ -0,0 +1,7 @@
++/**
++ * Base URL of the Express API, from VITE_API_BASE_URL (no trailing slash).
++ * Same variable the API health check uses.
++ */
++export const API_BASE_URL: string | undefined = (
++  import.meta.env.VITE_API_BASE_URL as string | undefined
++)?.replace(/\/+$/, '');
+diff --git a/src/styles/dashboard.css b/src/styles/dashboard.css
+index 0f99191..c267144 100644
+--- a/src/styles/dashboard.css
++++ b/src/styles/dashboard.css
+@@ -1143,3 +1143,64 @@
+     display: none;
+   }
+ }
++
++/* ---- live marine status bar and demo block ---------------------------------------------- */
++
++.cc-livebar {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px 16px;
++  padding: 8px 12px;
++  border-bottom: 1px solid var(--border);
++  border-left: 3px solid var(--live);
++  font-size: 12.5px;
++}
++.cc-livebar--warn {
++  border-left-color: var(--warn);
++  background: var(--unavail-bg);
++}
++.cc-livebar__text {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  min-width: 0;
++}
++.cc-livebar__meta {
++  font: 400 11px/1.5 var(--font-mono);
++  color: var(--text-muted);
++  overflow-wrap: anywhere;
++}
++.cc-livebar__btn {
++  padding: 4px 12px;
++  border: 1px solid var(--border-strong);
++  background: var(--surface-2);
++  color: var(--text);
++  font: 500 12px/1.4 var(--font-sans);
++  cursor: pointer;
++}
++.cc-livebar__btn:hover {
++  background: var(--surface-3);
++}
++.cc-env__attrib {
++  padding: 8px 12px;
++  border-top: 1px solid var(--border);
++  font-size: 11.5px;
++  color: var(--text-faint);
++}
++.cc-env__attrib a {
++  color: var(--text-muted);
++}
++.cc-env__sim {
++  border-top: 1px dashed var(--sim-border);
++}
++.cc-env__simhead {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 8px 12px;
++  padding: 8px 12px;
++  background: var(--sim-bg);
++  font-size: 12px;
++}
+diff --git a/src/types/marine.ts b/src/types/marine.ts
+new file mode 100644
+index 0000000..75222fb
+--- /dev/null
++++ b/src/types/marine.ts
+@@ -0,0 +1,36 @@
++import type { BeachId } from './monitoring';
++
++/** Shape returned by GET /api/marine?beachId=... (see server/marine/service.ts). */
++export interface MarineApiResponse {
++  beachId: BeachId;
++  status: 'available' | 'stale';
++  source: string;
++  provenance: 'modelled-forecast';
++  attribution: string;
++  notice: string;
++  data: {
++    modelTime: string | null;
++    fetchedAt: string;
++    modelAgeSeconds: number | null;
++    fetchedAgeSeconds: number;
++    gridPoint: { latitude: number; longitude: number };
++    waveHeightM: number | null;
++    wavePeriodSeconds: number | null;
++    waveDirectionDegrees: number | null;
++    windWaveHeightM: number | null;
++    swellWaveHeightM: number | null;
++    swellWavePeriodSeconds: number | null;
++    swellWaveDirectionDegrees: number | null;
++    seaSurfaceTemperatureC: number | null;
++  };
++  units: Record<string, string>;
++  cache: 'hit' | 'refreshed' | 'fallback';
++  persisted: boolean;
++  warning: string | null;
++}
++
++export type MarineState =
++  | { kind: 'not-configured' }
++  | { kind: 'loading'; slow: boolean }
++  | { kind: 'ready'; response: MarineApiResponse; receivedAt: number }
++  | { kind: 'error'; message: string; retryable: boolean };
+diff --git a/tests/marine-service.test.ts b/tests/marine-service.test.ts
+new file mode 100644
+index 0000000..557cbf3
+--- /dev/null
++++ b/tests/marine-service.test.ts
+@@ -0,0 +1,249 @@
++import { describe, expect, it } from 'vitest';
++import {
++  CACHE_TTL_MS,
++  FAILURE_BACKOFF_MS,
++  STALE_AFTER_MS,
++  createMarineService,
++  normalizeUtcTimestamp,
++  type MarineDeps,
++} from '../server/marine/service';
++import type { MarineConditions } from '../server/types/marine';
++
++const BEACH = { beachId: 'rushikonda', latitude: 17.7825, longitude: 83.3851 };
++const T0 = Date.parse('2026-10-23T12:30:00Z');
++
++function record(overrides: Partial<MarineConditions> = {}): MarineConditions {
++  return {
++    beachId: 'rushikonda',
++    source: 'open-meteo-marine',
++    status: 'available',
++    coordinates: { latitude: 17.75, longitude: 83.42 },
++    observedAt: '2026-10-23T12:00',
++    fetchedAt: new Date(T0).toISOString(),
++    waveHeightM: 0.9,
++    wavePeriodSeconds: 7.5,
++    waveDirectionDegrees: 120,
++    windWaveHeightM: 0.3,
++    swellWaveHeightM: 0.8,
++    swellWavePeriodSeconds: 8,
++    swellWaveDirectionDegrees: 130,
++    seaSurfaceTemperatureC: 28.4,
++    provenance: 'modelled-forecast',
++    attribution: 'Open-Meteo Marine API',
++    ...overrides,
++  };
++}
++
++function setup(partial: Partial<MarineDeps> = {}) {
++  const calls = { fetch: 0, save: 0, load: 0 };
++  let clock = T0;
++  const deps: MarineDeps = {
++    resolveBeach: (id) => (id === BEACH.beachId ? BEACH : undefined),
++    fetchFresh: async () => {
++      calls.fetch += 1;
++      return record();
++    },
++    loadLatest: async () => {
++      calls.load += 1;
++      return null;
++    },
++    save: async () => {
++      calls.save += 1;
++    },
++    now: () => clock,
++    ...partial,
++  };
++  return {
++    service: createMarineService(deps),
++    calls,
++    advance: (ms: number) => {
++      clock += ms;
++    },
++  };
++}
++
++describe('marine service request validation', () => {
++  it('rejects a missing beachId', async () => {
++    const result = await setup().service.getConditions(null);
++    expect(result.httpStatus).toBe(400);
++  });
++
++  it('rejects an unknown beach without calling the provider', async () => {
++    const { service, calls } = setup();
++    const result = await service.getConditions('not-a-beach');
++    expect(result.httpStatus).toBe(404);
++    expect(calls.fetch).toBe(0);
++  });
++});
++
++describe('marine service data flow', () => {
++  it('fetches, stores and labels fresh provider data', async () => {
++    const { service, calls } = setup();
++    const result = await service.getConditions('rushikonda');
++    expect(result.ok).toBe(true);
++    if (!result.ok) return;
++    expect(calls.fetch).toBe(1);
++    expect(calls.save).toBe(1);
++    expect(result.body.cache).toBe('refreshed');
++    expect(result.body.persisted).toBe(true);
++    expect(result.body.status).toBe('available');
++    expect(result.body.provenance).toBe('modelled-forecast');
++    expect(result.body.data.waveHeightM).toBe(0.9);
++    expect(result.body.units.waveHeightM).toBe('m');
++  });
++
++  it('normalises the provider model time to explicit UTC', async () => {
++    const result = await setup().service.getConditions('rushikonda');
++    if (!result.ok) throw new Error('expected ok');
++    expect(result.body.data.modelTime).toBe('2026-10-23T12:00:00.000Z');
++    expect(result.body.data.modelAgeSeconds).toBe(30 * 60);
++  });
++
++  it('serves a recent stored record without calling the provider', async () => {
++    const { service, calls } = setup({
++      loadLatest: async () => record({ fetchedAt: new Date(T0 - 60_000).toISOString() }),
++    });
++    const result = await service.getConditions('rushikonda');
++    if (!result.ok) throw new Error('expected ok');
++    expect(result.body.cache).toBe('hit');
++    expect(calls.fetch).toBe(0);
++  });
++
++  it('refreshes when the stored record is older than the cache window', async () => {
++    const { service, calls } = setup({
++      loadLatest: async () =>
++        record({ fetchedAt: new Date(T0 - CACHE_TTL_MS - 1000).toISOString() }),
++    });
++    const result = await service.getConditions('rushikonda');
++    if (!result.ok) throw new Error('expected ok');
++    expect(result.body.cache).toBe('refreshed');
++    expect(calls.fetch).toBe(1);
++  });
++
++  it('keeps missing provider fields as null, never zero', async () => {
++    const { service } = setup({
++      fetchFresh: async () =>
++        record({ wavePeriodSeconds: null, seaSurfaceTemperatureC: null }),
++    });
++    const result = await service.getConditions('rushikonda');
++    if (!result.ok) throw new Error('expected ok');
++    expect(result.body.data.wavePeriodSeconds).toBeNull();
++    expect(result.body.data.seaSurfaceTemperatureC).toBeNull();
++  });
++
++  it('still returns live data, flagged, when saving fails', async () => {
++    const { service } = setup({
++      save: async () => {
++        throw new Error('db down');
++      },
++    });
++    const result = await service.getConditions('rushikonda');
++    if (!result.ok) throw new Error('expected ok');
++    expect(result.body.persisted).toBe(false);
++    expect(result.body.warning).not.toBeNull();
++  });
++
++  it('still fetches live data when the database cannot be read', async () => {
++    const { service, calls } = setup({
++      loadLatest: async () => {
++        throw new Error('db down');
++      },
++    });
++    const result = await service.getConditions('rushikonda');
++    expect(result.ok).toBe(true);
++    expect(calls.fetch).toBe(1);
++  });
++
++  it('shares one provider call between concurrent requests', async () => {
++    const { service, calls } = setup();
++    await Promise.all([
++      service.getConditions('rushikonda'),
++      service.getConditions('rushikonda'),
++      service.getConditions('rushikonda'),
++    ]);
++    expect(calls.fetch).toBe(1);
++  });
++});
++
++describe('marine service failure handling', () => {
++  it('returns an explicit 503 and no data when nothing is stored and the provider fails', async () => {
++    const { service } = setup({
++      fetchFresh: async () => {
++        throw new Error('HTTP 500 secret-detail');
++      },
++    });
++    const result = await service.getConditions('rushikonda');
++    expect(result.ok).toBe(false);
++    expect(result.httpStatus).toBe(503);
++    expect(JSON.stringify(result.body).includes('secret-detail')).toBe(false);
++  });
++
++  it('falls back to older stored data with a warning when the provider fails', async () => {
++    const { service } = setup({
++      loadLatest: async () =>
++        record({ fetchedAt: new Date(T0 - 30 * 60_000).toISOString() }),
++      fetchFresh: async () => {
++        throw new Error('timeout');
++      },
++    });
++    const result = await service.getConditions('rushikonda');
++    if (!result.ok) throw new Error('expected ok');
++    expect(result.body.cache).toBe('fallback');
++    expect(result.body.warning).not.toBeNull();
++    expect(result.body.status).toBe('available');
++  });
++
++  it('marks fallback data stale once the model time is older than the stale window', async () => {
++    const oldModel = new Date(T0 - STALE_AFTER_MS - 60_000).toISOString().slice(0, 16);
++    const { service } = setup({
++      loadLatest: async () =>
++        record({
++          observedAt: oldModel,
++          fetchedAt: new Date(T0 - STALE_AFTER_MS - 60_000).toISOString(),
++        }),
++      fetchFresh: async () => {
++        throw new Error('timeout');
++      },
++    });
++    const result = await service.getConditions('rushikonda');
++    if (!result.ok) throw new Error('expected ok');
++    expect(result.body.status).toBe('stale');
++  });
++
++  it('treats an unparseable model time as stale rather than fresh', async () => {
++    const { service } = setup({
++      fetchFresh: async () => record({ observedAt: 'garbage' }),
++    });
++    const result = await service.getConditions('rushikonda');
++    if (!result.ok) throw new Error('expected ok');
++    expect(result.body.status).toBe('stale');
++    expect(result.body.data.modelTime).toBeNull();
++  });
++
++  it('does not hammer the provider right after a failure', async () => {
++    const { service, calls, advance } = setup({
++      fetchFresh: async () => {
++        throw new Error('down');
++      },
++    });
++    await service.getConditions('rushikonda');
++    await service.getConditions('rushikonda');
++    expect(calls.load).toBe(2);
++    advance(FAILURE_BACKOFF_MS + 1);
++    await service.getConditions('rushikonda');
++    expect(calls.load).toBe(3);
++  });
++});
++
++describe('normalizeUtcTimestamp', () => {
++  it('adds a UTC marker to zone-less provider timestamps', () => {
++    expect(normalizeUtcTimestamp('2026-10-23T12:00')).toBe('2026-10-23T12:00:00.000Z');
++  });
++  it('keeps explicit zones', () => {
++    expect(normalizeUtcTimestamp('2026-10-23T12:00:00Z')).toBe('2026-10-23T12:00:00.000Z');
++  });
++  it('returns null for invalid input', () => {
++    expect(normalizeUtcTimestamp('nope')).toBeNull();
++    expect(normalizeUtcTimestamp(undefined)).toBeNull();
++  });
++});
+diff --git a/tests/marine.test.ts b/tests/marine.test.ts
+new file mode 100644
+index 0000000..32e98b4
+--- /dev/null
++++ b/tests/marine.test.ts
+@@ -0,0 +1,72 @@
++import { describe, expect, it } from 'vitest';
++import type { VercelRequest, VercelResponse } from '@vercel/node';
++import { createMarineHandler } from '../api/marine';
++
++function createRes() {
++  return {
++    statusCode: 0,
++    headers: {} as Record<string, string>,
++    body: undefined as unknown,
++    setHeader(name: string, value: string) {
++      this.headers[name] = value;
++      return this;
++    },
++    status(code: number) {
++      this.statusCode = code;
++      return this;
++    },
++    json(body: unknown) {
++      this.body = body;
++      return this;
++    },
++  };
++}
++
++async function call(
++  method: string,
++  url: string,
++  getConditions: (id: string | null | undefined) => Promise<unknown>,
++) {
++  const res = createRes();
++  const handler = createMarineHandler({ getConditions } as never);
++  await handler({ method, url } as unknown as VercelRequest, res as unknown as VercelResponse);
++  return res;
++}
++
++describe('GET /api/marine', () => {
++  it('passes the beachId query parameter to the service and relays its result', async () => {
++    let seen: string | null | undefined;
++    const res = await call('GET', '/api/marine?beachId=rk-beach', async (id) => {
++      seen = id;
++      return { ok: true, httpStatus: 200, body: { beachId: 'rk-beach' } };
++    });
++    expect(seen).toBe('rk-beach');
++    expect(res.statusCode).toBe(200);
++    expect(res.headers['Cache-Control']).toBe('no-store');
++  });
++
++  it('relays a 503 from the service', async () => {
++    const res = await call('GET', '/api/marine?beachId=rk-beach', async () => ({
++      ok: false,
++      httpStatus: 503,
++      body: { error: 'marine_data_unavailable' },
++    }));
++    expect(res.statusCode).toBe(503);
++  });
++
++  it('rejects other methods with 405', async () => {
++    const res = await call('POST', '/api/marine?beachId=rk-beach', async () => {
++      throw new Error('should not run');
++    });
++    expect(res.statusCode).toBe(405);
++    expect(res.headers['Allow']).toBe('GET');
++  });
++
++  it('hides internal error details on unexpected failures', async () => {
++    const res = await call('GET', '/api/marine?beachId=rk-beach', async () => {
++      throw new Error('mongodb://user:pass@host');
++    });
++    expect(res.statusCode).toBe(500);
++    expect(JSON.stringify(res.body).includes('mongodb')).toBe(false);
++  });
++});
+diff --git a/vercel.json b/vercel.json
+new file mode 100644
+index 0000000..52b998e
+--- /dev/null
++++ b/vercel.json
+@@ -0,0 +1,5 @@
++{
++  "rewrites": [
++    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
++  ]
++}

@@ -3,6 +3,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ObjectId } from 'mongodb';
 import { authenticateClerkRequest } from '../server/auth/clerk.js';
 import { getUserRole } from '../server/auth/roles.js';
+import { isRegisteredBeachId } from '../shared/geo/beaches.js';
 import {
   REPORT_CATEGORIES,
   createHazardReport,
@@ -12,7 +13,6 @@ import {
   type ReportStatus,
 } from '../server/tourist/records.js';
 
-const BEACH_IDS = new Set(['rushikonda', 'rk-beach']);
 const MAX_DESCRIPTION_LENGTH = 1000;
 
 const REPORT_STATUSES: readonly ReportStatus[] = [
@@ -188,7 +188,7 @@ export default async function handler(
         ? req.body.description.trim()
         : '';
 
-    if (!BEACH_IDS.has(beachId)) {
+    if (!isRegisteredBeachId(beachId)) {
       res.status(400).json({
         error: 'Invalid beachId',
         fields: { beachId: 'Choose a supported beach.' },

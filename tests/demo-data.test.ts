@@ -3,25 +3,28 @@ import { BEACHES, DEFAULT_BEACH_ID } from '../src/data/beaches';
 import {
   SIMULATED_ENVIRONMENT,
   SIMULATED_INCIDENTS,
-  SIMULATED_ZONES,
 } from '../src/data/demo';
+import { SIMULATED_ZONES, displayLevel } from '../shared/geo/zones';
 
 describe('beach configuration', () => {
-  it('uses Rushikonda as the default and RK Beach as the second beach', () => {
+  it('uses Rushikonda as the default beach and keeps both original stations', () => {
     expect(DEFAULT_BEACH_ID).toBe('rushikonda');
-    expect(BEACHES.map((beach) => beach.id)).toEqual(['rushikonda', 'rk-beach']);
+    const ids = BEACHES.map((beach) => beach.id);
+    expect(ids).toContain('rushikonda');
+    expect(ids).toContain('rk-beach');
   });
 
-  it('places every configured beach in Andhra Pradesh', () => {
-    for (const beach of BEACHES) {
-      expect(beach.state).toBe('Andhra Pradesh');
+  it('keeps the original stations associated with Andhra Pradesh', () => {
+    for (const id of ['rushikonda', 'rk-beach']) {
+      const beach = BEACHES.find((item) => item.id === id);
+      expect(beach?.state).toBe('Andhra Pradesh');
+      expect(beach?.stateCode).toBe('AP');
     }
   });
 });
 
 describe('simulated demonstration data', () => {
   const everyItem = [
-    ...SIMULATED_ZONES,
     ...SIMULATED_INCIDENTS,
     ...Object.values(SIMULATED_ENVIRONMENT),
   ];
@@ -30,6 +33,9 @@ describe('simulated demonstration data', () => {
     expect(everyItem.length).toBeGreaterThan(0);
     for (const item of everyItem) {
       expect(item.provenance).toBe('simulated');
+    }
+    for (const zone of SIMULATED_ZONES) {
+      expect(zone.source).toBe('simulated');
     }
   });
 
@@ -42,7 +48,8 @@ describe('simulated demonstration data', () => {
 
   it('never presents a simulated zone as safe', () => {
     for (const zone of SIMULATED_ZONES) {
-      expect(zone.level).not.toBe('green');
+      expect(zone.classification).not.toBe('low');
+      expect(displayLevel(zone).level).not.toBe('green');
     }
   });
 

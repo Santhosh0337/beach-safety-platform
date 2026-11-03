@@ -18,8 +18,8 @@ export const FEATURES: ReadonlyArray<{
   {
     index: '01',
     title: 'Zone-level risk map',
-    body: 'A map of beach zones coloured by assessed risk, with the reasons, data sources and timestamps behind every rating.',
-    status: 'PLANNED',
+    body: 'A map of beach zones coloured by assessed risk, with the reasons, data sources and timestamps behind every rating. Zones appear only where verified records exist.',
+    status: 'IN PROGRESS',
   },
   {
     index: '02',

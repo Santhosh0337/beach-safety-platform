@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import './styles/dashboard.css';
+import './styles/shared.css';
 import { AppShell } from './components/layout/AppShell';
 import { MonitoringPage } from './features/monitoring/MonitoringPage';
 import { useApiHealth } from './hooks/useApiHealth';

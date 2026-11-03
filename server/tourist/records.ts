@@ -50,6 +50,12 @@ const ALLOWED_TRANSITIONS: Record<ReportStatus, readonly ReportStatus[]> = {
   resolved: [],
 };
 
+const CRITICAL_HAZARD_CATEGORIES: readonly ReportCategory[] = [
+  'rip-current',
+  'rough-waves',
+  'unsafe-area',
+];
+
 async function getCollection(): Promise<Collection<HazardReport>> {
   const db = await getDb();
   return db.collection<HazardReport>(COLLECTION_NAME);
@@ -183,4 +189,30 @@ export async function updateHazardReportStatus(input: {
   }
 
   return { success: true, report: updated };
+}
+
+/**
+ * Checks whether an authority-verified critical hazard remains unresolved
+ * for the specified beach.
+ *
+ * Only verified reports in critical categories qualify. Submitted,
+ * under-review, rejected, and resolved reports do not trigger the override.
+ */
+export async function hasConfirmedCriticalHazard(
+  beachId: string,
+): Promise<boolean> {
+  const collection = await getCollection();
+
+  const report = await collection.findOne(
+    {
+      beachId,
+      status: 'verified',
+      category: { $in: [...CRITICAL_HAZARD_CATEGORIES] },
+    },
+    {
+      projection: { _id: 1 },
+    },
+  );
+
+  return report !== null;
 }

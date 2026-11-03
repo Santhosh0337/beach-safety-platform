@@ -1,7 +1,7 @@
 # Beach Safety Intelligence Platform
 
-A prototype web platform for beach-zone safety information for tourists, fishermen, lifeguards,
-and coastal authorities, built for an Andhra Pradesh beach safety hackathon.
+An India-wide prototype web platform for beach safety information, for visitors, lifeguards, coastal
+authorities and administrators. One platform. Safer beaches across India.
 
 **Not validated for real emergency response.** Nothing in this project should be treated as
 authoritative safety information.
@@ -9,8 +9,12 @@ authoritative safety information.
 ## Status
 
 - Phases 1-3 (foundation, authentication and database setup, deployment) are in place.
-- Phase 4 (authority dashboard UI and map) is in progress on the `feat/authority-dashboard` branch.
-- The current interface on `main` is a temporary setup page, not the finished product.
+- The landing page, visitor dashboard (`/tourist`) and authority dashboard (`/dashboard`) share one
+  design system (`src/styles/tokens.css`, `src/styles/shared.css`).
+- Visitors choose a state or Union Territory and a beach from a central directory. The two original
+  Visakhapatnam stations keep their ids; Andhra Pradesh is one supported region among many.
+- The beach safety map shows zones only where verified or authority records exist. None exist yet, so
+  maps show none unless the clearly labelled demonstration mode is switched on.
 - Authenticated requests from the frontend to the API, and the API's connection to MongoDB Atlas
   in production, have not yet been verified end to end.
 
@@ -75,3 +79,30 @@ record flagged `fallback` (and `stale` after 3 h of model age), or HTTP 503 with
 stay `null`. Optional `CORS_ALLOWED_ORIGINS` (comma separated) allows extra browser origins.
 
 `vercel.json` rewrites non-API paths to `index.html` so `/dashboard` works on direct visits.
+
+## India-wide beach directory, zones and map
+
+The beach registry (`shared/geo/beaches.ts`) is the single source of truth for beach identity and
+location. The visitor page, the authority dashboard, `GET /api/marine` and `/api/reports` all use it.
+All 28 states and 8 Union Territories can be selected (`shared/geo/states.ts`). Regions with no
+registered beach, including inland ones, show an honest empty state.
+
+**Directory coverage is not data coverage.** A beach in the directory has a name and a reference
+point, not verified hazards, advisories, facilities or safety zones. Only three reference points are
+marked `verified`; the rest are `approximate` (about a kilometre) and must be checked against an
+authoritative gazetteer before operational use. The directory is an initial list, not a catalogue of
+every beach in India.
+
+`GET /api/marine?beachId=<id>` serves any registered beach flagged `marineDataSupported`. Records are
+cached and stored per beach id. A forecast is refused (reported as unavailable) when the provider returns
+no usable value or a model grid point more than 50 km from the beach; no other beach's forecast is ever
+substituted. Values are modelled forecasts, not sensor observations.
+
+Safety zones use one shared record type (`shared/geo/zones.ts`) for both maps. Green is shown only for
+a verified or authority classification with a stated reason and update time; unknown stays gray;
+simulated zones are always labelled SIMULATED, are never green, and appear only in demonstration mode.
+The prototype risk engine still applies one generic wave-height rule to every beach. It is not
+validated for any particular beach and is not an official assessment.
+
+No regional permissions are enforced: choosing a region in the authority dashboard filters what is shown
+and does not grant or restrict access.

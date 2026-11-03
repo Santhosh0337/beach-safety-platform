@@ -8,7 +8,7 @@ export function Footer() {
         <div className="bs-footer__about">
           <p className="bs-label">BEACH SAFETY INTELLIGENCE PLATFORM</p>
           <p className="bs-body-md bs-muted">
-            A prototype for coastal safety in Andhra Pradesh. It is not an official warning system.
+            One platform. Safer beaches across India. A hackathon prototype, not an official warning system and not affiliated with any government body.
           </p>
           <p className="bs-body-md">In an emergency, call 112.</p>
         </div>

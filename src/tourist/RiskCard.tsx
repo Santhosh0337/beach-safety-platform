@@ -15,7 +15,16 @@ const LABELS: Record<RiskLevel, string> = {
 const LIMITATION =
   'This is a prototype indicator based only on one modelled wave-height forecast. It cannot detect rip currents or local hazards, it is not an official assessment, and a low reading never means the beach is safe. Check posted signs and any lifeguard guidance on the beach.';
 
-export function RiskCard({ beachId, beachName }: { beachId: string; beachName: string }) {
+export function RiskCard({
+  beachId,
+  beachName,
+  extraNote,
+}: {
+  beachId: string;
+  beachName: string;
+  /** Extra limitation shown with the indicator, for example that thresholds are generic. */
+  extraNote?: string;
+}) {
   const { state, reload } = useResource<RiskResponse>(`/api/risk?beachId=${encodeURIComponent(beachId)}`, false);
 
   // The API answers with an "insufficient evidence" assessment (and an error status) when forecast data is missing.
@@ -90,6 +99,8 @@ export function RiskCard({ beachId, beachName }: { beachId: string; beachName: s
             )}
           </div>
         )}
+
+        {extraNote && <p className="vs-hint">{extraNote}</p>}
 
         <p className="vs-callout" role="note">
           <VisitorIcon name="info" size={20} />

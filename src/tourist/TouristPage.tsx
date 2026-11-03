@@ -1,20 +1,26 @@
-﻿import { useState } from 'react';
-import { BEACHES, DEFAULT_BEACH_ID } from '../data/beaches';
-import type { BeachId } from '../types/monitoring';
-import { ConditionTiles } from './ConditionTiles';
+import { useState } from 'react';
+import { getBeach } from '../../shared/geo/beaches';
+import { getRegion } from '../../shared/geo/states';
+import { RegionBeachPicker } from '../features/geo/RegionBeachPicker';
+import { useBeachSelection } from '../features/geo/useBeachSelection';
+import { BeachView } from './BeachView';
 import { Hero } from './Hero';
-import { RiskCard } from './RiskCard';
 import { TouristTopBar } from './TouristTopBar';
 import { VisitorIcon } from './visitorIcons';
 import './visitor.css';
 
 export function TouristPage() {
-  const [beachId, setBeachId] = useState<BeachId>(DEFAULT_BEACH_ID);
-  const beach = BEACHES.find((item) => item.id === beachId) ?? BEACHES[0];
+  const { selection, chooseState, chooseBeach } = useBeachSelection();
+  const [showSimulated, setShowSimulated] = useState(false);
+
+  const beach = selection.beachId ? (getBeach(selection.beachId) ?? null) : null;
+  const region = getRegion(selection.stateCode);
 
   return (
     <div className="vs">
-      <a className="vs-skip" href="#main">Skip to main content</a>
+      <a className="vs-skip" href="#main">
+        Skip to main content
+      </a>
       <TouristTopBar />
 
       <div className="vs-emergency" role="note">
@@ -22,58 +28,58 @@ export function TouristPage() {
           <p className="vs-emergency__text">
             <VisitorIcon name="phone" size={20} />
             <span>
-              <strong>Real emergency in India? Call 112.</strong>{' '}
-              This hackathon prototype does not contact emergency services,
+              <strong>Real emergency in India? Call 112.</strong> This hackathon prototype does not contact emergency services,
               police or lifeguards. Its forecast and indicator are not official safety information.
             </span>
           </p>
-          <a className="vs-btn vs-btn--sos" href="tel:112">Call 112</a>
+          <a className="vs-btn vs-btn--sos" href="tel:112">
+            Call 112
+          </a>
         </div>
       </div>
 
       <main id="main" className="vs-main vs-wrap" tabIndex={-1}>
-        <Hero beach={beach} beaches={BEACHES} onSelect={setBeachId} />
+        <div className="vs-hero-wrap">
+          <Hero beach={beach} />
+        </div>
 
-        <section id="conditions" className="vs-section" aria-labelledby="vs-conditions-title">
+        <section id="beaches" className="vs-section" aria-labelledby="vs-beaches-title">
           <div className="vs-section__head">
-            <h2 id="vs-conditions-title" className="vs-h2">Conditions near {beach.name}</h2>
+            <h2 id="vs-beaches-title" className="vs-h2">
+              Choose your state and beach
+            </h2>
             <p className="vs-hint">
-              Modelled forecast information, not direct measurements at the beach.
+              Select any state or Union Territory. You can change region or beach at any time; no location access is needed.
             </p>
           </div>
-          <div className="vs-conditions">
-            <RiskCard beachId={beach.id} beachName={beach.name} />
-            <ConditionTiles beachId={beach.id} beachName={beach.name} />
+          <div className="vs-card vs-pad-lg">
+            <RegionBeachPicker
+              stateCode={selection.stateCode}
+              beachId={selection.beachId}
+              onStateChange={chooseState}
+              onBeachChange={chooseBeach}
+            />
           </div>
         </section>
 
-        <section id="help" className="vs-section" aria-labelledby="vs-help-title">
-          <div className="vs-section__head">
-            <h2 id="vs-help-title" className="vs-h2">Need help?</h2>
-            <p className="vs-hint">
-              Reporting and case-submission services are not available in this version.
-              For a real emergency in India, call 112.
-            </p>
-          </div>
-          <div className="vs-panel">
-            <div className="vs-panel__inner">
-              <h3 className="vs-panel__title">
-                <VisitorIcon name="phone" size={20} /> Emergency guidance
-              </h3>
-              <p>
-                Follow instructions from lifeguards and local authorities, and observe
-                posted beach warnings. Do not rely on this prototype to decide whether
-                entering the water is safe.
+        {beach ? (
+          <BeachView key={beach.id} beach={beach} showSimulated={showSimulated} onToggleSimulated={setShowSimulated} />
+        ) : (
+          <section className="vs-section" aria-live="polite">
+            <div className="vs-empty">
+              <p className="vs-empty__title">No beach selected</p>
+              <p className="vs-empty__text">
+                {region ? `${region.name} has no beach selected.` : 'Choose a state or Union Territory above.'} Pick another state, or
+                a beach from the list when one is registered. No forecast or safety information is shown without a beach.
               </p>
-              <a className="vs-btn vs-btn--sos" href="tel:112">Call 112</a>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         <p className="vs-foot">
-          Prototype limitations: forecasts may be delayed or unavailable; the indicator
-          uses limited modelled evidence and cannot detect rip currents or all local hazards.
-          No emergency dispatch, reporting, case management or notification service is provided here.
+          Prototype limitations: forecasts may be delayed or unavailable; the indicator uses limited modelled evidence and cannot
+          detect rip currents or all local hazards. The beach directory is an initial list, not a catalogue of every beach, and a
+          listed beach does not have verified safety data. No emergency dispatch or case-management service is provided here.
         </p>
       </main>
     </div>

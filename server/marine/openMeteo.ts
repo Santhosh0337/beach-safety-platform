@@ -25,6 +25,24 @@ interface MarineApiResponse {
   };
 }
 
+/** Largest distance between a beach and the provider's sea grid point that is still accepted. */
+export const MAX_GRID_DISTANCE_KM = 50;
+
+export function distanceKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const toRad = (degrees: number) => (degrees * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
 async function fetchMarineApi(
   url: URL,
 ): Promise<MarineApiResponse> {
@@ -88,12 +106,38 @@ export async function fetchMarineConditions(
 
   const fetchedAt = new Date().toISOString();
 
+  // The provider returns the nearest sea grid cell. If that cell is far from the beach, the forecast
+  // would describe a different stretch of sea, so it is refused rather than shown for this beach.
+  if (
+    typeof response.latitude !== 'number' ||
+    typeof response.longitude !== 'number' ||
+    distanceKm(beach.latitude, beach.longitude, response.latitude, response.longitude) >
+      MAX_GRID_DISTANCE_KM
+  ) {
+    throw new Error(
+      'Open-Meteo returned a model grid point too far from the requested location',
+    );
+  }
+
   const numberOrNull = (
     value: number | null | undefined,
   ): number | null =>
     typeof value === 'number' && Number.isFinite(value)
       ? value
       : null;
+
+  const primaryValues = [
+    current.wave_height,
+    current.wave_period,
+    current.sea_surface_temperature,
+  ].map(numberOrNull);
+
+  // No usable measurement at all: report unavailable instead of an empty "available" record.
+  if (primaryValues.every((value) => value === null)) {
+    throw new Error(
+      'Open-Meteo returned no usable marine values for this location',
+    );
+  }
 
   return {
     beachId: beach.beachId,

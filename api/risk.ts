@@ -1,3 +1,4 @@
+
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getMarineBeach } from '../server/marine/beaches.js';
 import {
@@ -13,6 +14,13 @@ const DB_TIMEOUT_MS = 5_000;
 
 async function loadStorage() {
   return import('../server/services/marineStorage.js');
+}
+
+async function loadConfirmedHazardLookup(): Promise<
+  (beachId: string) => Promise<boolean>
+> {
+  const records = await import('../server/tourist/records.js');
+  return records.hasConfirmedCriticalHazard;
 }
 
 const marineService = createMarineService({
@@ -52,9 +60,12 @@ function readBeachId(req: VercelRequest): string | null {
   }
 }
 
-export function createRiskHandler(service: {
+type RiskHandlerDependencies = {
   getConditions: ReturnType<typeof createMarineService>['getConditions'];
-}) {
+  hasConfirmedCriticalHazard?: (beachId: string) => Promise<boolean>;
+};
+
+export function createRiskHandler(service: RiskHandlerDependencies) {
   return async function handler(
     req: VercelRequest,
     res: VercelResponse,
@@ -67,21 +78,35 @@ export function createRiskHandler(service: {
       return;
     }
 
-    const beachId = readBeachId(req);
+    const requestedBeachId = readBeachId(req);
 
     try {
-      const result = await service.getConditions(beachId);
+      const result = await service.getConditions(requestedBeachId);
+      const beachId = result.ok
+        ? result.body.beachId
+        : result.body.beachId ?? requestedBeachId;
+
+      // Load the database-backed lookup only when the handler needs it.
+      // Tests can inject a mock and avoid importing MongoDB configuration.
+      const lookupConfirmedHazard =
+        service.hasConfirmedCriticalHazard ??
+        (await loadConfirmedHazardLookup());
+
+      const criticalHazardConfirmed = beachId
+        ? await lookupConfirmedHazard(beachId)
+        : false;
 
       if (!result.ok) {
         res.status(result.httpStatus).json({
           error: 'risk_evidence_unavailable',
           message: result.body.message,
-          beachId: result.body.beachId ?? beachId,
+          beachId,
           assessment: assessBeachRisk({
-            beachId: result.body.beachId ?? beachId ?? 'unknown',
+            beachId: beachId ?? 'unknown',
             evidenceStatus: 'unavailable',
             waveHeightM: null,
             modelAgeSeconds: null,
+            criticalHazardConfirmed,
           }),
         });
         return;
@@ -95,6 +120,7 @@ export function createRiskHandler(service: {
         evidenceStatus,
         waveHeightM: result.body.data.waveHeightM,
         modelAgeSeconds: result.body.data.modelAgeSeconds,
+        criticalHazardConfirmed,
       });
 
       res.status(200).json({
@@ -123,4 +149,6 @@ export function createRiskHandler(service: {
   };
 }
 
-export default createRiskHandler(marineService);
+export default createRiskHandler({
+  getConditions: marineService.getConditions,
+});

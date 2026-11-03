@@ -11,7 +11,7 @@ export function TouristTopBar() {
             <LogoMark />
             <span className="vs-brand__text">
               <span className="vs-brand__name">Beach Safety</span>
-              <span className="vs-brand__sub">Andhra Pradesh</span>
+              <span className="vs-brand__sub">India</span>
             </span>
           </a>
           <span className="vs-tag">Prototype</span>

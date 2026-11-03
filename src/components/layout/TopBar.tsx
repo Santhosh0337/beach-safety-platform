@@ -75,7 +75,7 @@ export function TopBar({ health }: { health: HealthState }) {
           <LogoMark />
           <span className="cc-brand__text">
             <span className="cc-brand__name">Coastal Command</span>
-            <span className="cc-brand__sub">Beach Safety Intelligence · Andhra Pradesh</span>
+            <span className="cc-brand__sub">Beach Safety Intelligence · India</span>
           </span>
         </a>
         <span className="cc-tag cc-tag--warn">Prototype</span>

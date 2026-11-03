@@ -9,17 +9,20 @@ export function Hero() {
       <div className="bs-hero__vignette" aria-hidden="true" />
 
       <div className="bs-container bs-hero__content">
-        <p className="bs-label bs-hero__eyebrow">ANDHRA PRADESH · 974 KM OF COASTLINE</p>
+        <p className="bs-label bs-hero__eyebrow">INDIA · ONE PLATFORM FOR THE COASTLINE</p>
         <h1 id="hero-title" className="bs-h-display">
-          <span className="bs-line">Know the water</span>
-          <span className="bs-line">before you enter it.</span>
+          <span className="bs-line">Safer beaches.</span>
+          <span className="bs-line">Smarter coastal awareness.</span>
         </h1>
         <p className="bs-body-lg bs-hero__lead">
-          A coastal safety intelligence prototype. Beach-zone risk, advisories and incident
-          coordination, explained in plain terms.
+          An integrated beach safety intelligence prototype for visitors and coastal authorities across
+          India: modelled sea conditions, beach-zone information and hazard reports, explained in plain terms.
         </p>
         <div className="bs-actions">
-          <a className="bs-btn bs-btn--primary" href="#platform">
+          <a className="bs-btn bs-btn--primary" href="/tourist#beaches">
+            Explore beaches
+          </a>
+          <a className="bs-btn bs-btn--secondary" href="#platform">
             Explore platform
           </a>
           <a className="bs-btn bs-btn--secondary" href="#roles">

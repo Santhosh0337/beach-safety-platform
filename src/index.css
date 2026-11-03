@@ -1,3 +1,5 @@
+@import './styles/tokens.css';
+
 /* Design tokens and base styles, shared by the landing page and the dashboard.
  *
  * Theme: <html data-theme="dark|light"> is set by index.html (before first paint) and by

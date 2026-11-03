@@ -2,7 +2,6 @@ import type {
   MetricId,
   SimulatedIncident,
   SimulatedMetric,
-  SimulatedZone,
 } from '../types/monitoring';
 
 /**
@@ -15,53 +14,7 @@ import type {
  * never imply that a place is safe.
  */
 
-export const SIMULATED_ZONES: readonly SimulatedZone[] = [
-  {
-    id: 'sim-zone-rushikonda-1',
-    beachId: 'rushikonda',
-    label: 'Sample Zone 1 (North Rocks)',
-    level: 'orange',
-    summary: 'Illustrative sample: rip current indicator demo. Not a verified assessment.',
-    provenance: 'simulated',
-    centerOffset: [0.0022, 0.0028],
-  },
-  {
-    id: 'sim-zone-rushikonda-2',
-    beachId: 'rushikonda',
-    label: 'Sample Zone 2 (Central Bathing)',
-    level: 'yellow',
-    summary: 'Illustrative sample: moderate wave activity demo. Not a verified assessment.',
-    provenance: 'simulated',
-    centerOffset: [-0.0015, 0.0018],
-  },
-  {
-    id: 'sim-zone-rushikonda-3',
-    beachId: 'rushikonda',
-    label: 'Sample Zone 3 (South Inlet)',
-    level: 'gray',
-    summary: 'Illustrative sample: unassessed zone demo. Evidence unknown.',
-    provenance: 'simulated',
-    centerOffset: [-0.0042, 0.001],
-  },
-  {
-    id: 'sim-zone-rk-1',
-    beachId: 'rk-beach',
-    label: 'Sample Zone 1 (Submarine Museum Sector)',
-    level: 'yellow',
-    summary: 'Illustrative sample: shoreline swell demo. Not a verified assessment.',
-    provenance: 'simulated',
-    centerOffset: [0.0025, 0.0022],
-  },
-  {
-    id: 'sim-zone-rk-2',
-    beachId: 'rk-beach',
-    label: 'Sample Zone 2 (Aquarium Frontage)',
-    level: 'gray',
-    summary: 'Illustrative sample: unassessed zone demo. Evidence unknown.',
-    provenance: 'simulated',
-    centerOffset: [-0.003, 0.0019],
-  },
-];
+// Simulated zones live in shared/geo/zones.ts so the visitor and authority maps use the same records.
 
 export const SIMULATED_INCIDENTS: readonly SimulatedIncident[] = [
   {

@@ -1,0 +1,110 @@
+/* ==========================================================================
+   Shared design tokens: the single source of colour, shape and depth for the landing page,
+   the visitor pages and the authority dashboard. Dark is the base; light overrides only tokens.
+
+   Palette follows the visitor dashboard: deep ocean navy, blue and teal surfaces, a restrained
+   cyan accent, soft blue-grey secondary text. Risk colours are separate from decoration and are
+   defined in index.css (--risk-*) and shared/geo/zones.ts; never use them as decoration.
+   ========================================================================== */
+
+:root {
+  --ds-bg: #09141f;
+  --ds-surface: #10222f;
+  --ds-surface-2: #163246;
+  --ds-tint-ocean: #12304a;
+  --ds-tint-sea: #0f3a36;
+  --ds-sand: #2b2410;
+  --ds-border: #223a4d;
+  --ds-border-strong: #35566c;
+
+  --ds-text: #eaf4f8;
+  --ds-muted: #a9c0ce;
+
+  --ds-primary: #6ccbef;
+  --ds-primary-ink: #062033;
+  --ds-link: #7fd0f0;
+  --ds-seafoam: #5fd3bc;
+  --ds-focus: #7fd0f0;
+
+  --ds-sos: #ff8a80;
+  --ds-sos-ink: #1a0505;
+  --ds-sos-soft: #2a1416;
+  --ds-sos-text: #ffb4ab;
+  --ds-warn-bg: #2b2410;
+  --ds-warn-border: #c79b2e;
+  --ds-danger: #ffb4ab;
+
+  /* data provenance */
+  --ds-sim: #b79cff;
+  --ds-sim-bg: rgba(167, 139, 250, 0.14);
+  --ds-sim-border: rgba(167, 139, 250, 0.5);
+  --ds-live: #5fd3bc;
+  --ds-live-bg: rgba(95, 211, 188, 0.13);
+  --ds-live-border: rgba(95, 211, 188, 0.45);
+
+  --ds-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  --ds-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
+
+  /* illustration */
+  --ds-hero-a: #0c3350;
+  --ds-hero-b: #0f4768;
+  --ds-hero-c: #1a6a8a;
+  --ds-sun: #f2d27a;
+  --ds-halo: rgba(242, 210, 122, 0.22);
+  --ds-sea-1: #1f7aa3;
+  --ds-sea-2: #17607f;
+  --ds-sea-3: #104a66;
+  --ds-sandbar: #8a7647;
+
+  --ds-radius: 18px;
+  --ds-radius-sm: 12px;
+  --ds-font-head: var(--font-sans);
+}
+
+:root[data-theme='light'] {
+  --ds-bg: #f7f5ee;
+  --ds-surface: #ffffff;
+  --ds-surface-2: #eef4f8;
+  --ds-tint-ocean: #e4f1fa;
+  --ds-tint-sea: #e3f5ef;
+  --ds-sand: #f3e9d2;
+  --ds-border: #dce5e6;
+  --ds-border-strong: #b7c7cc;
+
+  --ds-text: #0e2a3f;
+  --ds-muted: #46607a;
+
+  --ds-primary: #0a6ba8;
+  --ds-primary-ink: #ffffff;
+  --ds-link: #0a5f96;
+  --ds-seafoam: #0b6e5c;
+  --ds-focus: #0a5f96;
+
+  --ds-sos: #c0392b;
+  --ds-sos-ink: #ffffff;
+  --ds-sos-soft: #fdecea;
+  --ds-sos-text: #9b1c1c;
+  --ds-warn-bg: #fff2cc;
+  --ds-warn-border: #d9a21b;
+  --ds-danger: #9b1c1c;
+
+  --ds-sim: #6d28d9;
+  --ds-sim-bg: rgba(109, 40, 217, 0.08);
+  --ds-sim-border: rgba(109, 40, 217, 0.4);
+  --ds-live: #0b6e5c;
+  --ds-live-bg: rgba(11, 110, 92, 0.09);
+  --ds-live-border: rgba(11, 110, 92, 0.4);
+
+  --ds-shadow: 0 8px 24px rgba(14, 42, 63, 0.1);
+  --ds-shadow-sm: 0 2px 8px rgba(14, 42, 63, 0.08);
+
+  --ds-hero-a: #08507f;
+  --ds-hero-b: #0a6ba8;
+  --ds-hero-c: #7cc8e6;
+  --ds-sun: #ffd56b;
+  --ds-halo: rgba(255, 213, 107, 0.35);
+  --ds-sea-1: #3fa9d6;
+  --ds-sea-2: #1e86bc;
+  --ds-sea-3: #0a6ba8;
+  --ds-sandbar: #f0dfb6;
+}

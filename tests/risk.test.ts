@@ -1,4 +1,5 @@
-﻿import { describe, expect, it, vi } from 'vitest';
+﻿
+import { describe, expect, it, vi } from 'vitest';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createRiskHandler } from '../api/risk';
 
@@ -26,9 +27,14 @@ async function call(
   method: string,
   url: string,
   getConditions: (id: string | null | undefined) => Promise<unknown>,
+  hasConfirmedCriticalHazard: (beachId: string) => Promise<boolean> =
+    async () => false,
 ) {
   const res = createRes();
-  const handler = createRiskHandler({ getConditions } as never);
+  const handler = createRiskHandler({
+    getConditions,
+    hasConfirmedCriticalHazard,
+  } as never);
 
   await handler(
     { method, url } as unknown as VercelRequest,
@@ -38,30 +44,32 @@ async function call(
   return res;
 }
 
+const freshConditions = {
+  ok: true,
+  httpStatus: 200,
+  body: {
+    beachId: 'rushikonda',
+    status: 'available',
+    source: 'open-meteo-marine',
+    provenance: 'modelled-forecast',
+    data: {
+      waveHeightM: 0.8,
+      modelAgeSeconds: 600,
+      modelTime: '2026-10-24T12:00:00.000Z',
+      fetchedAt: '2026-10-24T12:10:00.000Z',
+    },
+    cache: 'refreshed',
+    persisted: true,
+    warning: null,
+  },
+};
+
 describe('GET /api/risk', () => {
   it('returns a provisional assessment with evidence metadata', async () => {
     const res = await call(
       'GET',
       '/api/risk?beachId=rushikonda',
-      async () => ({
-        ok: true,
-        httpStatus: 200,
-        body: {
-          beachId: 'rushikonda',
-          status: 'available',
-          source: 'open-meteo-marine',
-          provenance: 'modelled-forecast',
-          data: {
-            waveHeightM: 0.8,
-            modelAgeSeconds: 600,
-            modelTime: '2026-10-24T12:00:00.000Z',
-            fetchedAt: '2026-10-24T12:10:00.000Z',
-          },
-          cache: 'refreshed',
-          persisted: true,
-          warning: null,
-        },
-      }),
+      async () => freshConditions,
     );
 
     expect(res.statusCode).toBe(200);
@@ -95,7 +103,7 @@ describe('GET /api/risk', () => {
     expect(getConditions).toHaveBeenCalledWith('not-a-real-beach');
   });
 
-  it('returns an insufficient-evidence assessment when the service fails', async () => {
+  it('returns insufficient evidence when the service fails and no hazard is confirmed', async () => {
     const res = await call(
       'GET',
       '/api/risk?beachId=rushikonda',
@@ -107,6 +115,7 @@ describe('GET /api/risk', () => {
           beachId: 'rushikonda',
         },
       }),
+      async () => false,
     );
 
     expect(res.statusCode).toBe(503);
@@ -129,18 +138,16 @@ describe('GET /api/risk', () => {
         ok: true,
         httpStatus: 200,
         body: {
-          beachId: 'rushikonda',
+          ...freshConditions.body,
           status: 'stale',
-          source: 'open-meteo-marine',
-          provenance: 'modelled-forecast',
           data: {
+            ...freshConditions.body.data,
             waveHeightM: 0.5,
             modelAgeSeconds: 12_000,
             modelTime: '2026-10-24T08:00:00.000Z',
             fetchedAt: '2026-10-24T08:10:00.000Z',
           },
           cache: 'fallback',
-          persisted: true,
           warning: 'Using previously stored data',
         },
       }),
@@ -154,6 +161,102 @@ describe('GET /api/risk', () => {
 
     expect(body.assessment.level).toBe('gray');
     expect(body.assessment.score).toBeNull();
+  });
+
+  it('returns a red override when a critical hazard is confirmed', async () => {
+    const hazardLookup = vi.fn(async () => true);
+
+    const res = await call(
+      'GET',
+      '/api/risk?beachId=rushikonda',
+      async () => freshConditions,
+      hazardLookup,
+    );
+
+    expect(hazardLookup).toHaveBeenCalledWith('rushikonda');
+    expect(res.statusCode).toBe(200);
+
+    const body = res.body as {
+      assessment: {
+        level: string;
+        score: number | null;
+        assessmentStatus: string;
+        provenance: string;
+      };
+    };
+
+    expect(body.assessment.level).toBe('red');
+    expect(body.assessment.score).toBeNull();
+    expect(body.assessment.assessmentStatus).toBe('override');
+    expect(body.assessment.provenance).toBe('authority-entered');
+  });
+
+  it('returns a red override for a confirmed hazard even when forecast data is unavailable', async () => {
+    const res = await call(
+      'GET',
+      '/api/risk?beachId=rushikonda',
+      async () => ({
+        ok: false,
+        httpStatus: 503,
+        body: {
+          message: 'Marine data is unavailable',
+          beachId: 'rushikonda',
+        },
+      }),
+      async () => true,
+    );
+
+    expect(res.statusCode).toBe(503);
+
+    const body = res.body as {
+      assessment: {
+        level: string;
+        score: number | null;
+        assessmentStatus: string;
+      };
+    };
+
+    expect(body.assessment.level).toBe('red');
+    expect(body.assessment.score).toBeNull();
+    expect(body.assessment.assessmentStatus).toBe('override');
+  });
+
+  it('does not trigger an override when no critical hazard is confirmed', async () => {
+    const res = await call(
+      'GET',
+      '/api/risk?beachId=rushikonda',
+      async () => freshConditions,
+      async () => false,
+    );
+
+    const body = res.body as {
+      assessment: { level: string; assessmentStatus: string };
+    };
+
+    expect(res.statusCode).toBe(200);
+    expect(body.assessment.level).toBe('green');
+    expect(body.assessment.assessmentStatus).toBe('provisional');
+  });
+
+  it('returns a safe 500 response if the confirmed-hazard lookup fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const res = await call(
+        'GET',
+        '/api/risk?beachId=rushikonda',
+        async () => freshConditions,
+        async () => {
+          throw new Error('mongodb://user:secret@internal-host');
+        },
+      );
+
+      expect(res.statusCode).toBe(500);
+      expect(JSON.stringify(res.body)).not.toContain('secret');
+      expect(JSON.stringify(res.body)).not.toContain('internal-host');
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('rejects non-GET requests with 405', async () => {

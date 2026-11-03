@@ -1,7 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { DataBadge } from '../../components/ui/DataBadge';
 import { RiskIcon } from '../../components/ui/icons';
-import { SIMULATED_ENVIRONMENT, SIMULATED_INCIDENTS, SIMULATED_ZONES } from '../../data/demo';
+import { SIMULATED_ENVIRONMENT, SIMULATED_INCIDENTS } from '../../data/demo';
+import {
+  NO_ZONE_DATA_MESSAGE,
+  ZONE_LEVEL_LABEL,
+  displayLevel,
+  getZonesForBeach,
+} from '../../../shared/geo/zones';
 import type { HealthState } from '../../hooks/useApiHealth';
 import type { MarineApiResponse, MarineState } from '../../types/marine';
 import type { Beach, MapStatus, MetricId, RiskLevel } from '../../types/monitoring';
@@ -367,36 +373,41 @@ export function EnvironmentStrip({
 }
 
 export function ZonesPanel({ beach, showSimulated }: { beach: Beach; showSimulated: boolean }) {
-  const zones = showSimulated ? SIMULATED_ZONES.filter((zone) => zone.beachId === beach.id) : [];
+  // The same shared records that feed the maps. Nothing here is defined separately.
+  const zones = getZonesForBeach(beach.id, { includeSimulated: showSimulated });
+  const anySimulated = zones.some((zone) => zone.source === 'simulated');
 
   return (
     <Panel
       id="zones-heading"
       title="Hazard registry"
-      aside={<DataBadge provenance={zones.length > 0 ? 'simulated' : 'unavailable'} />}
+      aside={<DataBadge provenance={zones.length === 0 ? 'unavailable' : anySimulated ? 'simulated' : 'authority-entered'} />}
     >
       {zones.length === 0 ? (
         <div className="cc-empty">
           <p className="cc-empty__title">Not assessed</p>
           <p className="cc-empty__text">
-            The risk engine and verified zone boundaries are not connected, so no zone at {beach.name}{' '}
-            has been assessed. An empty registry is not evidence that the beach is safe.
+            {NO_ZONE_DATA_MESSAGE} No zone at {beach.name} has been assessed, so an empty registry is not evidence that the
+            beach is safe.
           </p>
         </div>
       ) : (
         <ul className="cc-rows">
-          {zones.map((zone) => (
-            <li key={zone.id} className={`cc-row cc-row--sim risk-${zone.level}`}>
-              <span className="cc-risk">
-                <RiskIcon level={zone.level} />
-                <span className="cc-risk__name">{RISK_LABELS[zone.level]}</span>
-              </span>
-              <span className="cc-row__main">
-                <span className="cc-row__title">{zone.label}</span>
-                <span className="cc-row__text">{zone.summary}</span>
-              </span>
-            </li>
-          ))}
+          {zones.map((zone) => {
+            const { level } = displayLevel(zone);
+            return (
+              <li key={zone.id} className={`cc-row${zone.source === 'simulated' ? ' cc-row--sim' : ''} risk-${level}`}>
+                <span className="cc-risk">
+                  <RiskIcon level={level} />
+                  <span className="cc-risk__name">{ZONE_LEVEL_LABEL[level]}</span>
+                </span>
+                <span className="cc-row__main">
+                  <span className="cc-row__title">{zone.name}</span>
+                  <span className="cc-row__text">{zone.reason ?? 'No reason recorded.'}</span>
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </Panel>

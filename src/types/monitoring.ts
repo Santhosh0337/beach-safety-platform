@@ -22,34 +22,14 @@ export type RiskLevel = 'red' | 'orange' | 'yellow' | 'green' | 'gray';
  */
 export type MapStatus = 'loading' | 'ready' | 'unavailable';
 
-export type BeachId = 'rushikonda' | 'rk-beach';
+export type { Beach, BeachId } from '../../shared/geo/beaches';
+import type { BeachId } from '../../shared/geo/beaches';
 
 export type MetricId =
   | 'wave-height'
   | 'wave-period'
   | 'wind-speed'
   | 'sea-temperature';
-
-export interface Beach {
-  id: BeachId;
-  name: string;
-  locality: string;
-  state: string;
-  lat: number;
-  lng: number;
-  zoom: number;
-  sector: string;
-}
-
-export interface SimulatedZone {
-  id: string;
-  beachId: BeachId;
-  label: string;
-  level: RiskLevel;
-  summary: string;
-  provenance: 'simulated';
-  centerOffset?: [number, number]; // [latOffset, lngOffset] for illustrative display on map
-}
 
 export interface SimulatedIncident {
   id: string;

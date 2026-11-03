@@ -1,0 +1,2002 @@
+﻿== git ==
+?? env.example.marine
+?? marine-integration.patch
+?? repo-inspection.txt
+  feat/authority-dashboard 366e679 feat: add authority monitoring dashboard
+* main                     f1f223d [origin/main] Add prototype beach risk assessment engine
+0	0
+== history ==
+5351ae3 2026-10-19 chore: initialize beach safety platform
+7bbc641 2026-10-20 feat: integrate Clerk authentication and MongoDB setup
+5365e56 2026-10-20 feat: add authenticated user roles and admin authorization
+0bced10 2026-10-20 fix: resolve Vercel API import paths
+c3074a1 2026-10-20 fix: configure Clerk publishable key on backend
+5a2e8c6 2026-10-20 chore: add protected MongoDB connectivity diagnostic
+74473df 2026-10-20 feat: add Render API server adapter
+fd5b344 2026-10-20 feat: connect frontend to Render API
+d0a44df 2026-10-20 chore: remove temporary MongoDB diagnostic endpoint
+bb940e5 2026-10-22 chore: fix index.html doctype, add env placeholders, update README
+366e679 2026-10-22 feat: add authority monitoring dashboard
+3b39f6e 2026-10-23 Build coastal safety dashboard prototype
+9d0bbe9 2026-10-24 Integrate live marine conditions into dashboard
+f1f223d 2026-10-24 Add prototype beach risk assessment engine
+== tree ==
+api\health.ts
+api\marine.ts
+api\me.ts
+api\risk.ts
+api\admin\roles.ts
+server\index.ts
+server\auth\clerk.ts
+server\auth\roles.ts
+server\db\mongodb.ts
+server\marine\beaches.ts
+server\marine\openMeteo.ts
+server\marine\service.ts
+server\risk\engine.ts
+server\services\marineStorage.ts
+server\types\marine.ts
+tests\admin-roles.test.ts
+tests\demo-data.test.ts
+tests\health.test.ts
+tests\marine-service.test.ts
+tests\marine.test.ts
+tests\me.test.ts
+tests\risk-engine.test.ts
+tests\risk.test.ts
+scripts\check-mongodb.ts
+src\App.tsx
+src\config.ts
+src\index.css
+src\main.tsx
+src\vite-env.d.ts
+src\components\layout\AppShell.tsx
+src\components\layout\TopBar.tsx
+src\components\ocean\OceanWaves.tsx
+src\components\ui\DataBadge.tsx
+src\components\ui\icons.tsx
+src\components\ui\theme-selector.css
+src\components\ui\ThemeSelector.tsx
+src\data\beaches.ts
+src\data\demo.ts
+src\features\monitoring\CoastalMap.tsx
+src\features\monitoring\MonitoringPage.tsx
+src\features\monitoring\panels.tsx
+src\hooks\browserHooks.ts
+src\hooks\useApiHealth.ts
+src\hooks\useMarineConditions.ts
+src\landing\content.ts
+src\landing\Footer.tsx
+src\landing\Hero.tsx
+src\landing\index.ts
+src\landing\landing.css
+src\landing\LandingPage.tsx
+src\landing\Nav.tsx
+src\landing\PlatformSection.tsx
+src\landing\RiskSection.tsx
+src\landing\RolesSection.tsx
+src\landing\StatusSection.tsx
+src\landing\ui.tsx
+src\lib\apiBase.ts
+src\styles\dashboard.css
+src\theme\theme.ts
+src\theme\themeModel.ts
+src\types\marine.ts
+src\types\monitoring.ts
+
+== README.md ==
+# Beach Safety Intelligence Platform
+
+A prototype web platform for beach-zone safety information for tourists, fishermen, lifeguards,
+and coastal authorities, built for an Andhra Pradesh beach safety hackathon.
+
+**Not validated for real emergency response.** Nothing in this project should be treated as
+authoritative safety information.
+
+## Status
+
+- Phases 1-3 (foundation, authentication and database setup, deployment) are in place.
+- Phase 4 (authority dashboard UI and map) is in progress on the `feat/authority-dashboard` branch.
+- The current interface on `main` is a temporary setup page, not the finished product.
+- Authenticated requests from the frontend to the API, and the API's connection to MongoDB Atlas
+  in production, have not yet been verified end to end.
+
+## Stack
+
+| Area | Technology |
+|---|---|
+| Frontend | React, TypeScript, Vite (hosted on Vercel) |
+| API | Express on Node.js (hosted on Render) |
+| Authentication | Clerk |
+| Database | MongoDB Atlas |
+
+- Frontend: https://beach-safety-platform.vercel.app
+- API health check: https://beach-safety-platform.onrender.com/api/health
+
+## Requirements
+
+- Node.js 24.x, npm 11+
+
+## Setup
+
+```powershell
+npm install
+npm run dev
+```
+
+Before running the app, create a `.env` file from `.env.example` and fill in your own values (see
+below), then open http://localhost:5173.
+
+The frontend calls the API at `VITE_API_BASE_URL`. The dev server also serves the handlers in `api/`
+at `/api/<name>` through a development-only bridge in `vite.config.ts`; it is not used in production.
+
+## Scripts
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the Vite dev server |
+| `npm run build` | Typecheck and build the frontend for production |
+| `npm run build:render` | Bundle the Express API into `dist-server/` |
+| `npm run start:render` | Run the bundled API server |
+| `npm run typecheck` | TypeScript check only |
+| `npm run lint` | ESLint |
+| `npm test` | Unit tests (Vitest) |
+
+## Environment variables
+
+Copy `.env.example` to `.env`. Never commit `.env`. The repository is public, so every committed
+file must be safe for anyone to read.
+
+- **Browser-safe (`VITE_` prefix):** `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_API_BASE_URL`. These are
+  bundled into the frontend. Never put secrets in a `VITE_` variable.
+- **Server-only:** `CLERK_SECRET_KEY`, `MONGODB_URI`, `MONGODB_DB_NAME`, `ADMIN_CLERK_USER_IDS`.
+  These belong in your local `.env` and in the Render service settings only.
+
+## Live marine conditions
+
+`GET /api/marine?beachId=rushikonda|rk-beach` returns modelled wave height, wave period and sea-surface
+temperature from the Open-Meteo Marine API. These are **model forecasts, not sensor observations**, and
+not a safety assessment. The server reuses a stored `marine_observations` record for 10 minutes, otherwise
+calls the provider (10 s timeout) and stores the result. If the provider fails it returns the last stored
+record flagged `fallback` (and `stale` after 3 h of model age), or HTTP 503 with no values. Missing fields
+stay `null`. Optional `CORS_ALLOWED_ORIGINS` (comma separated) allows extra browser origins.
+
+`vercel.json` rewrites non-API paths to `index.html` so `/dashboard` works on direct visits.
+
+== package.json ==
+{
+  "name": "beach-safety-platform",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:render": "esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.js",
+    "start:render": "node dist-server/index.js",
+    "lint": "eslint .",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@clerk/backend": "^3.25.0",
+    "@clerk/react": "^6.17.8",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@types/leaflet": "^1.9.22",
+    "express": "^5.3.0",
+    "leaflet": "^1.9.4",
+    "mongodb": "^7.7.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vercel/node": "^24.0.3",
+    "@vitejs/plugin-react": "^6.1.2",
+    "dotenv": "^18.0.8",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.13.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17.13.0",
+    "tsx": "^4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "^8.71.2",
+    "vite": "^8.3.4",
+    "vitest": "^5.0.5"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "allowScripts": {
+    "esbuild@0.27.0": true,
+    "esbuild@0.28.2": true
+  }
+}
+
+== vercel.json ==
+{
+  "rewrites": [
+    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
+  ]
+}
+
+== render.yaml ==
+(missing)
+
+== env.example.marine ==
+# Copy to .env for local use. Never commit .env.
+
+# --- Browser-safe (bundled into the frontend) ---
+VITE_CLERK_PUBLISHABLE_KEY=
+# Base URL of the Express API, no trailing slash. Example: https://beach-safety-platform.onrender.com
+VITE_API_BASE_URL=
+
+# --- Server only (Render service settings / local .env) ---
+CLERK_SECRET_KEY=
+MONGODB_URI=
+MONGODB_DB_NAME=
+ADMIN_CLERK_USER_IDS=
+# Optional: extra allowed browser origins, comma separated (e.g. a Vercel preview URL)
+CORS_ALLOWED_ORIGINS=
+
+== .env.example ==
+# Copy this file to `.env` for local development. Never commit `.env`.
+# Every value below is a blank placeholder. Do not put real keys in this file.
+
+# ---------------------------------------------------------------------------
+# Browser-safe variables (VITE_ prefix)
+# Bundled into the frontend and visible to anyone. Never put secrets here.
+# ---------------------------------------------------------------------------
+
+# Clerk publishable key (public by design). The API server reads it too.
+VITE_CLERK_PUBLISHABLE_KEY=
+
+# Base URL of the Express API, without a trailing slash.
+VITE_API_BASE_URL=
+
+# ---------------------------------------------------------------------------
+# Server-only secrets
+# Used only by the Express API (hosted on Render). Never prefix with VITE_.
+# ---------------------------------------------------------------------------
+
+# Clerk secret key.
+CLERK_SECRET_KEY=
+
+# MongoDB Atlas connection string and database name.
+MONGODB_URI=
+MONGODB_DB_NAME=
+
+# Comma-separated Clerk user IDs allowed to assign roles.
+ADMIN_CLERK_USER_IDS=
+
+# Optional: port for the API server. Render sets this automatically.
+# PORT=
+
+== api\admin\roles.ts ==
+
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { authenticateClerkRequest } from '../../server/auth/clerk.js';
+import { getDb } from '../../server/db/mongodb.js';
+import { USER_ROLES, type UserRole } from '../../server/auth/roles.js';
+function getAdminUserIds(): string[] {
+  return (process.env.ADMIN_CLERK_USER_IDS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
+export default async function handler(
+  req: VercelRequest,
+  res: VercelResponse,
+): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store');
+
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  try {
+    const state = await authenticateClerkRequest(req);
+
+    if (state.status !== 'signed-in') {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const auth = state.toAuth();
+
+    if (!auth.isAuthenticated || !auth.userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    if (!getAdminUserIds().includes(auth.userId)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const body = req.body as {
+      clerkUserId?: unknown;
+      role?: unknown;
+    };
+
+    if (
+      typeof body?.clerkUserId !== 'string' ||
+      !body.clerkUserId.startsWith('user_') ||
+      typeof body.role !== 'string' ||
+      !USER_ROLES.includes(body.role as UserRole)
+    ) {
+      res.status(400).json({ error: 'Invalid user ID or role' });
+      return;
+    }
+
+    const db = await getDb();
+
+    await db.collection('user_roles').updateOne(
+      { clerkUserId: body.clerkUserId },
+      {
+        $set: {
+          role: body.role,
+          updatedAt: new Date(),
+          updatedBy: auth.userId,
+        },
+      },
+      { upsert: true },
+    );
+
+    res.status(200).json({
+      success: true,
+      clerkUserId: body.clerkUserId,
+      role: body.role,
+    });
+  } catch (error) {
+    console.error('Admin role assignment failed:', error);
+    res.status(500).json({ error: 'Unable to assign role' });
+  }
+}
+
+== api\health.ts ==
+
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+
+export default function handler(req: VercelRequest, res: VercelResponse): void {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.setHeader('Allow', 'GET, HEAD');
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({
+    status: 'ok',
+    service: 'beach-safety-platform',
+    environment: process.env.VERCEL_ENV ?? 'local',
+    timestamp: new Date().toISOString(),
+  });
+}
+
+== api\marine.ts ==
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { getMarineBeach } from '../server/marine/beaches.js';
+import { fetchMarineConditions } from '../server/marine/openMeteo.js';
+import {
+  createMarineService,
+  withTimeout,
+} from '../server/marine/service.js';
+import type { MarineConditions } from '../server/types/marine.js';
+
+const DB_TIMEOUT_MS = 5_000;
+
+// Storage is loaded lazily so that a missing or unreachable database degrades
+// to "live data, not persisted" instead of failing every request.
+async function loadStorage() {
+  return import('../server/services/marineStorage.js');
+}
+
+const defaultService = createMarineService({
+  resolveBeach: getMarineBeach,
+  fetchFresh: fetchMarineConditions,
+  loadLatest: async (beachId) => {
+    const storage = await loadStorage();
+    return withTimeout(
+      storage.getLatestMarineConditions(beachId),
+      DB_TIMEOUT_MS,
+      'MongoDB read',
+    ) as Promise<MarineConditions | null>;
+  },
+  save: async (conditions) => {
+    const storage = await loadStorage();
+    await withTimeout(
+      storage.storeMarineConditions(conditions),
+      DB_TIMEOUT_MS,
+      'MongoDB write',
+    );
+  },
+  now: () => Date.now(),
+  log: (message, error) => {
+    // Server logs only. Error details are never sent to the browser.
+    console.error(message, error instanceof Error ? error.message : error);
+  },
+});
+
+function readBeachId(req: VercelRequest): string | null {
+  // Parsed from the URL so it works in Express, Vercel and the Vite dev bridge.
+  try {
+    return new URL(req.url ?? '/', 'http://localhost').searchParams.get(
+      'beachId',
+    );
+  } catch {
+    return null;
+  }
+}
+
+export function createMarineHandler(service: {
+  getConditions: ReturnType<typeof createMarineService>['getConditions'];
+}) {
+  return async function handler(
+    req: VercelRequest,
+    res: VercelResponse,
+  ): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+
+    try {
+      const result = await service.getConditions(readBeachId(req));
+      res.status(result.httpStatus).json(result.body);
+    } catch (error) {
+      console.error(
+        'GET /api/marine failed:',
+        error instanceof Error ? error.message : error,
+      );
+      res.status(500).json({
+        error: 'marine_data_unavailable',
+        message: 'Marine conditions could not be retrieved.',
+        retryable: true,
+      });
+    }
+  };
+}
+
+export default createMarineHandler(defaultService);
+
+== api\me.ts ==
+
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { authenticateClerkRequest } from '../server/auth/clerk.js';
+import { getUserRole } from '../server/auth/roles.js';
+
+export default async function handler(
+  req: VercelRequest,
+  res: VercelResponse,
+): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store');
+
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  try {
+    const state = await authenticateClerkRequest(req);
+
+    if (state.status !== 'signed-in') {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const auth = state.toAuth();
+
+    if (!auth.isAuthenticated || !auth.userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const role = await getUserRole(auth.userId);
+
+    res.status(200).json({
+      userId: auth.userId,
+      role,
+    });
+  } catch (error) {
+    console.error('GET /api/me failed:', error);
+    res.status(500).json({ error: 'Unable to retrieve user profile' });
+  }
+}
+
+== api\risk.ts ==
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { getMarineBeach } from '../server/marine/beaches.js';
+import {
+  createMarineService,
+  withTimeout,
+} from '../server/marine/service.js';
+import {
+  assessBeachRisk,
+  type EvidenceStatus,
+} from '../server/risk/engine.js';
+
+const DB_TIMEOUT_MS = 5_000;
+
+async function loadStorage() {
+  return import('../server/services/marineStorage.js');
+}
+
+const marineService = createMarineService({
+  resolveBeach: getMarineBeach,
+  fetchFresh: async (beach) => {
+    const { fetchMarineConditions } = await import('../server/marine/openMeteo.js');
+    return fetchMarineConditions(beach);
+  },
+  loadLatest: async (beachId) => {
+    const storage = await loadStorage();
+    return withTimeout(
+      storage.getLatestMarineConditions(beachId),
+      DB_TIMEOUT_MS,
+      'MongoDB read',
+    );
+  },
+  save: async (conditions) => {
+    const storage = await loadStorage();
+    await withTimeout(
+      storage.storeMarineConditions(conditions),
+      DB_TIMEOUT_MS,
+      'MongoDB write',
+    );
+  },
+  now: () => Date.now(),
+  log: (message, error) => {
+    console.error(message, error instanceof Error ? error.message : error);
+  },
+});
+
+function readBeachId(req: VercelRequest): string | null {
+  try {
+    return new URL(req.url ?? '/', 'http://localhost')
+      .searchParams.get('beachId');
+  } catch {
+    return null;
+  }
+}
+
+export function createRiskHandler(service: {
+  getConditions: ReturnType<typeof createMarineService>['getConditions'];
+}) {
+  return async function handler(
+    req: VercelRequest,
+    res: VercelResponse,
+  ): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+
+    const beachId = readBeachId(req);
+
+    try {
+      const result = await service.getConditions(beachId);
+
+      if (!result.ok) {
+        res.status(result.httpStatus).json({
+          error: 'risk_evidence_unavailable',
+          message: result.body.message,
+          beachId: result.body.beachId ?? beachId,
+          assessment: assessBeachRisk({
+            beachId: result.body.beachId ?? beachId ?? 'unknown',
+            evidenceStatus: 'unavailable',
+            waveHeightM: null,
+            modelAgeSeconds: null,
+          }),
+        });
+        return;
+      }
+
+      const evidenceStatus: EvidenceStatus =
+        result.body.status === 'stale' ? 'stale' : 'available';
+
+      const assessment = assessBeachRisk({
+        beachId: result.body.beachId,
+        evidenceStatus,
+        waveHeightM: result.body.data.waveHeightM,
+        modelAgeSeconds: result.body.data.modelAgeSeconds,
+      });
+
+      res.status(200).json({
+        assessment,
+        evidence: {
+          source: result.body.source,
+          provenance: result.body.provenance,
+          modelTime: result.body.data.modelTime,
+          fetchedAt: result.body.data.fetchedAt,
+          modelAgeSeconds: result.body.data.modelAgeSeconds,
+          cache: result.body.cache,
+          persisted: result.body.persisted,
+          warning: result.body.warning,
+        },
+      });
+    } catch (error) {
+      console.error(
+        'GET /api/risk failed:',
+        error instanceof Error ? error.message : error,
+      );
+      res.status(500).json({
+        error: 'risk_assessment_failed',
+        message: 'The risk assessment could not be completed.',
+      });
+    }
+  };
+}
+
+export default createRiskHandler(marineService);
+
+== server\auth\clerk.ts ==
+
+import { createClerkClient } from '@clerk/backend';
+import type { VercelRequest } from '@vercel/node';
+
+const secretKey = process.env.CLERK_SECRET_KEY;
+const publishableKey = process.env.VITE_CLERK_PUBLISHABLE_KEY;
+
+if (!secretKey) {
+  throw new Error('Missing CLERK_SECRET_KEY environment variable');
+}
+
+if (!publishableKey) {
+  throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY environment variable');
+}
+
+const clerkClient = createClerkClient({
+  secretKey,
+  publishableKey,
+});
+
+export async function authenticateClerkRequest(req: VercelRequest) {
+  const protocol =
+    (req.headers['x-forwarded-proto'] as string | undefined) ?? 'https';
+  const host = req.headers.host;
+
+  if (!host) {
+    throw new Error('Missing host header');
+  }
+
+  const headers = new Headers();
+
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (typeof value === 'string') {
+      headers.set(name, value);
+    } else if (Array.isArray(value)) {
+      headers.set(name, value.join(', '));
+    }
+  }
+
+  const request = new Request(
+    new URL(req.url ?? '/', `${protocol}://${host}`),
+    { method: req.method, headers },
+  );
+
+  return clerkClient.authenticateRequest(request, {
+    acceptsToken: 'session_token',
+  });
+}
+
+== server\auth\roles.ts ==
+
+import { getDb } from '../db/mongodb.js';
+
+export const USER_ROLES = [
+  'tourist',
+  'fisherman',
+  'lifeguard',
+  'authority',
+] as const;
+
+export type UserRole = (typeof USER_ROLES)[number];
+
+type UserRoleDocument = {
+  clerkUserId: string;
+  role: UserRole;
+  updatedAt: Date;
+};
+
+const COLLECTION = 'user_roles';
+
+export async function getUserRole(
+  clerkUserId: string,
+): Promise<UserRole> {
+  const db = await getDb();
+  const collection = db.collection<UserRoleDocument>(COLLECTION);
+
+  const existing = await collection.findOne({ clerkUserId });
+
+  if (existing && USER_ROLES.includes(existing.role)) {
+    return existing.role;
+  }
+
+  await collection.updateOne(
+    { clerkUserId },
+    {
+      $setOnInsert: {
+        clerkUserId,
+        role: 'tourist',
+        updatedAt: new Date(),
+      },
+    },
+    { upsert: true },
+  );
+
+  return 'tourist';
+}
+
+== server\db\mongodb.ts ==
+
+import { MongoClient, type Db } from 'mongodb';
+
+const uri = process.env.MONGODB_URI;
+const dbName = process.env.MONGODB_DB_NAME;
+
+if (!uri) {
+  throw new Error('Missing MONGODB_URI environment variable');
+}
+
+if (!dbName) {
+  throw new Error('Missing MONGODB_DB_NAME environment variable');
+}
+
+declare global {
+  // Reuse the connection promise across development reloads and serverless invocations.
+  // eslint-disable-next-line no-var
+  var _mongoClientPromise: Promise<MongoClient> | undefined;
+}
+
+const client = new MongoClient(uri);
+
+const clientPromise =
+  globalThis._mongoClientPromise ?? client.connect();
+
+if (process.env.NODE_ENV !== 'production') {
+  globalThis._mongoClientPromise = clientPromise;
+}
+
+export async function getDb(): Promise<Db> {
+  const connectedClient = await clientPromise;
+  return connectedClient.db(dbName);
+}
+
+export async function closeMongoClient(): Promise<void> {
+  await client.close();
+}
+
+== server\marine\beaches.ts ==
+
+import type { BeachCoordinates } from '../types/marine.js';
+
+export const MARINE_BEACHES: BeachCoordinates[] = [
+  {
+    beachId: 'rushikonda',
+    latitude: 17.7825,
+    longitude: 83.3851,
+  },
+  {
+    beachId: 'rk-beach',
+    latitude: 17.7142,
+    longitude: 83.3236,
+  },
+];
+
+export function getMarineBeach(
+  beachId: string,
+): BeachCoordinates | undefined {
+  return MARINE_BEACHES.find((beach) => beach.beachId === beachId);
+}
+
+== server\marine\openMeteo.ts ==
+
+import type {
+  BeachCoordinates,
+  MarineConditions,
+} from '../types/marine.js';
+
+const MARINE_API_URL =
+  'https://marine-api.open-meteo.com/v1/marine';
+
+const REQUEST_TIMEOUT_MS = 10_000;
+
+interface MarineApiResponse {
+  latitude: number;
+  longitude: number;
+  current?: {
+    time?: string;
+    wave_height?: number | null;
+    wave_period?: number | null;
+    wave_direction?: number | null;
+    wind_wave_height?: number | null;
+    swell_wave_height?: number | null;
+    swell_wave_period?: number | null;
+    swell_wave_direction?: number | null;
+    sea_surface_temperature?: number | null;
+  };
+}
+
+async function fetchMarineApi(
+  url: URL,
+): Promise<MarineApiResponse> {
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    REQUEST_TIMEOUT_MS,
+  );
+
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        `Open-Meteo returned HTTP ${response.status}`,
+      );
+    }
+
+    return (await response.json()) as MarineApiResponse;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function fetchMarineConditions(
+  beach: BeachCoordinates,
+): Promise<MarineConditions> {
+  const url = new URL(MARINE_API_URL);
+
+  url.searchParams.set('latitude', String(beach.latitude));
+  url.searchParams.set('longitude', String(beach.longitude));
+
+  url.searchParams.set(
+    'current',
+    [
+      'wave_height',
+      'wave_period',
+      'wave_direction',
+      'wind_wave_height',
+      'swell_wave_height',
+      'swell_wave_period',
+      'swell_wave_direction',
+      'sea_surface_temperature',
+    ].join(','),
+  );
+
+  url.searchParams.set('timezone', 'UTC');
+  url.searchParams.set('cell_selection', 'sea');
+
+  const response = await fetchMarineApi(url);
+  const current = response.current;
+
+  if (!current?.time) {
+    throw new Error(
+      'Open-Meteo returned no current marine timestamp',
+    );
+  }
+
+  const fetchedAt = new Date().toISOString();
+
+  const numberOrNull = (
+    value: number | null | undefined,
+  ): number | null =>
+    typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : null;
+
+  return {
+    beachId: beach.beachId,
+    source: 'open-meteo-marine',
+    status: 'available',
+    coordinates: {
+      latitude: response.latitude,
+      longitude: response.longitude,
+    },
+    observedAt: current.time,
+    fetchedAt,
+    waveHeightM: numberOrNull(current.wave_height),
+    wavePeriodSeconds: numberOrNull(current.wave_period),
+    waveDirectionDegrees: numberOrNull(current.wave_direction),
+    windWaveHeightM: numberOrNull(current.wind_wave_height),
+    swellWaveHeightM: numberOrNull(current.swell_wave_height),
+    swellWavePeriodSeconds: numberOrNull(
+      current.swell_wave_period,
+    ),
+    swellWaveDirectionDegrees: numberOrNull(
+      current.swell_wave_direction,
+    ),
+    seaSurfaceTemperatureC: numberOrNull(
+      current.sea_surface_temperature,
+    ),
+    provenance: 'modelled-forecast',
+    attribution: 'Open-Meteo Marine API',
+  };
+}
+
+== server\marine\service.ts ==
+import type {
+  BeachCoordinates,
+  MarineConditions,
+} from '../types/marine.js';
+
+/**
+ * Marine conditions service.
+ *
+ * Decides between a recent stored record, a fresh provider call and a
+ * clearly-labelled fallback to older stored data. All I/O is injected so the
+ * decision logic can be tested without a database or network.
+ *
+ * Nothing here invents readings: missing provider fields stay `null`, and when
+ * neither fresh nor stored data exists the result is an explicit error.
+ */
+
+/** Reuse a stored record instead of calling the provider again. */
+export const CACHE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Model data older than this is reported as `stale`. This is a data-freshness
+ * rule only. It is not a safety threshold.
+ */
+export const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
+
+/** After a failed provider call, do not retry the provider for this long. */
+export const FAILURE_BACKOFF_MS = 30 * 1000;
+
+export const MARINE_NOTICE =
+  'Modelled forecast values for the surrounding sea area. These are not direct sensor observations, ' +
+  'not a beach safety assessment, and do not detect rip currents or other hazards.';
+
+export const MARINE_UNITS = {
+  waveHeightM: 'm',
+  wavePeriodSeconds: 's',
+  waveDirectionDegrees: '°',
+  windWaveHeightM: 'm',
+  swellWaveHeightM: 'm',
+  swellWavePeriodSeconds: 's',
+  swellWaveDirectionDegrees: '°',
+  seaSurfaceTemperatureC: '°C',
+} as const;
+
+export type MarineCacheState = 'hit' | 'refreshed' | 'fallback';
+
+export interface MarineApiBody {
+  beachId: string;
+  /** `available` = recent model data, `stale` = model time older than STALE_AFTER_MS or unknown. */
+  status: 'available' | 'stale';
+  source: MarineConditions['source'];
+  provenance: MarineConditions['provenance'];
+  attribution: string;
+  notice: string;
+  data: {
+    /** Time the model values are valid for, ISO 8601 UTC. This is not a measurement time. */
+    modelTime: string | null;
+    /** When this server received the values from the provider, ISO 8601 UTC. */
+    fetchedAt: string;
+    /** Seconds since modelTime, or null when modelTime is unknown. */
+    modelAgeSeconds: number | null;
+    /** Seconds since fetchedAt. */
+    fetchedAgeSeconds: number;
+    /** Model grid point used by the provider. It can differ from the beach coordinates. */
+    gridPoint: { latitude: number; longitude: number };
+    waveHeightM: number | null;
+    wavePeriodSeconds: number | null;
+    waveDirectionDegrees: number | null;
+    windWaveHeightM: number | null;
+    swellWaveHeightM: number | null;
+    swellWavePeriodSeconds: number | null;
+    swellWaveDirectionDegrees: number | null;
+    seaSurfaceTemperatureC: number | null;
+  };
+  units: typeof MARINE_UNITS;
+  cache: MarineCacheState;
+  /** Whether the returned record is stored in the database. */
+  persisted: boolean;
+  warning: string | null;
+}
+
+export interface MarineApiError {
+  error: 'unknown_beach' | 'missing_beach_id' | 'marine_data_unavailable';
+  message: string;
+  beachId?: string;
+  retryable: boolean;
+}
+
+export type MarineResult =
+  | { ok: true; httpStatus: 200; body: MarineApiBody }
+  | { ok: false; httpStatus: 400 | 404 | 503; body: MarineApiError };
+
+export interface MarineDeps {
+  resolveBeach(beachId: string): BeachCoordinates | undefined;
+  fetchFresh(beach: BeachCoordinates): Promise<MarineConditions>;
+  loadLatest(beachId: string): Promise<MarineConditions | null>;
+  save(conditions: MarineConditions): Promise<void>;
+  now(): number;
+  log?(message: string, error?: unknown): void;
+}
+
+export function numberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Open-Meteo returns `2026-10-23T12:00` when timezone=UTC, with no zone
+ * suffix. Browsers parse that as local time, so it is normalised to an explicit
+ * UTC ISO string here. Returns null if the value cannot be parsed.
+ */
+export function normalizeUtcTimestamp(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+
+  let text = value.trim();
+  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+    text = /T\d{2}:\d{2}$/.test(text) ? `${text}:00Z` : `${text}Z`;
+  }
+
+  const ms = Date.parse(text);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
+export function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} timed out after ${ms} ms`)),
+      ms,
+    );
+  });
+
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+export function toApiBody(
+  record: MarineConditions,
+  nowMs: number,
+  cache: MarineCacheState,
+  persisted: boolean,
+  warning: string | null,
+): MarineApiBody | null {
+  const fetchedMs = Date.parse(record.fetchedAt);
+  if (Number.isNaN(fetchedMs)) return null;
+
+  const modelTime = normalizeUtcTimestamp(record.observedAt);
+  const modelMs = modelTime ? Date.parse(modelTime) : NaN;
+  const modelAgeMs = Number.isNaN(modelMs) ? null : nowMs - modelMs;
+
+  // Unknown model time is treated as stale rather than assumed fresh.
+  const stale = modelAgeMs === null || modelAgeMs > STALE_AFTER_MS;
+
+  return {
+    beachId: record.beachId,
+    status: stale ? 'stale' : 'available',
+    source: record.source,
+    provenance: record.provenance,
+    attribution: record.attribution,
+    notice: MARINE_NOTICE,
+    data: {
+      modelTime,
+      fetchedAt: new Date(fetchedMs).toISOString(),
+      modelAgeSeconds:
+        modelAgeMs === null ? null : Math.max(0, Math.round(modelAgeMs / 1000)),
+      fetchedAgeSeconds: Math.max(0, Math.round((nowMs - fetchedMs) / 1000)),
+      gridPoint: {
+        latitude: record.coordinates.latitude,
+        longitude: record.coordinates.longitude,
+      },
+      waveHeightM: numberOrNull(record.waveHeightM),
+      wavePeriodSeconds: numberOrNull(record.wavePeriodSeconds),
+      waveDirectionDegrees: numberOrNull(record.waveDirectionDegrees),
+      windWaveHeightM: numberOrNull(record.windWaveHeightM),
+      swellWaveHeightM: numberOrNull(record.swellWaveHeightM),
+      swellWavePeriodSeconds: numberOrNull(record.swellWavePeriodSeconds),
+      swellWaveDirectionDegrees: numberOrNull(record.swellWaveDirectionDegrees),
+      seaSurfaceTemperatureC: numberOrNull(record.seaSurfaceTemperatureC),
+    },
+    units: MARINE_UNITS,
+    cache,
+    persisted,
+    warning,
+  };
+}
+
+export function createMarineService(deps: MarineDeps) {
+  const inFlight = new Map<string, Promise<MarineResult>>();
+  const lastFailureAt = new Map<string, number>();
+
+  const log = (message: string, error?: unknown) => deps.log?.(message, error);
+
+  function unavailable(beachId: string): MarineResult {
+    return {
+      ok: false,
+      httpStatus: 503,
+      body: {
+        error: 'marine_data_unavailable',
+        message:
+          'Marine conditions are temporarily unavailable. No stored data exists for this beach and the provider could not be reached.',
+        beachId,
+        retryable: true,
+      },
+    };
+  }
+
+  async function resolve(beach: BeachCoordinates): Promise<MarineResult> {
+    const { beachId } = beach;
+
+    let stored: MarineConditions | null = null;
+    let storageReadable = true;
+
+    try {
+      stored = await deps.loadLatest(beachId);
+    } catch (error) {
+      storageReadable = false;
+      log(`marine: could not read stored record for ${beachId}`, error);
+    }
+
+    const storedFetchedMs = stored ? Date.parse(stored.fetchedAt) : NaN;
+    if (stored && Number.isNaN(storedFetchedMs)) stored = null;
+
+    // 1. Recent stored record: no upstream call.
+    if (stored && deps.now() - storedFetchedMs < CACHE_TTL_MS) {
+      const body = toApiBody(stored, deps.now(), 'hit', true, null);
+      if (body) return { ok: true, httpStatus: 200, body };
+    }
+
+    // 2. Try the provider unless it failed very recently.
+    const lastFailure = lastFailureAt.get(beachId);
+    const backingOff =
+      lastFailure !== undefined && deps.now() - lastFailure < FAILURE_BACKOFF_MS;
+
+    if (!backingOff) {
+      try {
+        const fresh = await deps.fetchFresh(beach);
+        lastFailureAt.delete(beachId);
+
+        let persisted = true;
+        let warning: string | null = null;
+        try {
+          await deps.save(fresh);
+        } catch (error) {
+          persisted = false;
+          warning =
+            'Live data was retrieved but could not be saved to the database.';
+          log(`marine: could not store record for ${beachId}`, error);
+        }
+
+        const body = toApiBody(fresh, deps.now(), 'refreshed', persisted, warning);
+        if (body) return { ok: true, httpStatus: 200, body };
+      } catch (error) {
+        lastFailureAt.set(beachId, deps.now());
+        log(`marine: provider fetch failed for ${beachId}`, error);
+      }
+    }
+
+    // 3. Fall back to older stored data, clearly flagged. Never fabricate.
+    if (stored) {
+      const warning = storageReadable
+        ? 'Live refresh failed. Showing the most recent stored model data.'
+        : 'Live refresh failed.';
+      const body = toApiBody(stored, deps.now(), 'fallback', true, warning);
+      if (body) return { ok: true, httpStatus: 200, body };
+    }
+
+    return unavailable(beachId);
+  }
+
+  async function getConditions(
+    beachId: string | null | undefined,
+  ): Promise<MarineResult> {
+    if (!beachId) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        body: {
+          error: 'missing_beach_id',
+          message: 'Query parameter "beachId" is required.',
+          retryable: false,
+        },
+      };
+    }
+
+    const beach = deps.resolveBeach(beachId);
+    if (!beach) {
+      return {
+        ok: false,
+        httpStatus: 404,
+        body: {
+          error: 'unknown_beach',
+          message: 'Marine conditions are not configured for this beach.',
+          beachId,
+          retryable: false,
+        },
+      };
+    }
+
+    const existing = inFlight.get(beach.beachId);
+    if (existing) return existing;
+
+    const pending = resolve(beach).finally(() => {
+      inFlight.delete(beach.beachId);
+    });
+    inFlight.set(beach.beachId, pending);
+    return pending;
+  }
+
+  return { getConditions };
+}
+
+== server\risk\engine.ts ==
+
+export type PrototypeRiskLevel =
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'gray';
+
+export type EvidenceStatus = 'available' | 'stale' | 'unavailable';
+
+export interface RiskInput {
+  beachId: string;
+  evidenceStatus: EvidenceStatus;
+  waveHeightM: number | null;
+  modelAgeSeconds: number | null;
+  criticalHazardConfirmed?: boolean;
+  officialClosureConfirmed?: boolean;
+}
+
+export interface RiskAssessment {
+  beachId: string;
+  level: PrototypeRiskLevel;
+  score: number | null;
+  assessmentStatus: 'provisional' | 'insufficient-evidence' | 'override';
+  reasons: string[];
+  provenance: 'live-model' | 'unavailable' | 'authority-entered';
+  disclaimer: string;
+}
+
+const DISCLAIMER =
+  'Prototype only. Not an official beach-safety assessment. ' +
+  'Modelled wave forecasts cannot detect rip currents or establish that a beach is safe.';
+
+const MAX_MODEL_AGE_SECONDS = 3 * 60 * 60;
+
+function isValidNumber(value: number | null): value is number {
+  return value !== null && Number.isFinite(value);
+}
+
+export function assessBeachRisk(input: RiskInput): RiskAssessment {
+  const reasons: string[] = [];
+
+  // Confirmed critical conditions take precedence over a numerical score.
+  if (input.officialClosureConfirmed) {
+    return {
+      beachId: input.beachId,
+      level: 'red',
+      score: null,
+      assessmentStatus: 'override',
+      reasons: ['An official beach closure has been confirmed.'],
+      provenance: 'authority-entered',
+      disclaimer: DISCLAIMER,
+    };
+  }
+
+  if (input.criticalHazardConfirmed) {
+    return {
+      beachId: input.beachId,
+      level: 'red',
+      score: null,
+      assessmentStatus: 'override',
+      reasons: ['A critical hazard has been confirmed by an authorized source.'],
+      provenance: 'authority-entered',
+      disclaimer: DISCLAIMER,
+    };
+  }
+
+  // Never convert missing, stale or invalid evidence into a green status.
+  if (input.evidenceStatus !== 'available') {
+    return {
+      beachId: input.beachId,
+      level: 'gray',
+      score: null,
+      assessmentStatus: 'insufficient-evidence',
+      reasons: [
+        input.evidenceStatus === 'stale'
+          ? 'Marine forecast evidence is stale.'
+          : 'Marine forecast evidence is unavailable.',
+      ],
+      provenance: 'unavailable',
+      disclaimer: DISCLAIMER,
+    };
+  }
+
+  if (
+    !isValidNumber(input.modelAgeSeconds) ||
+    input.modelAgeSeconds < 0 ||
+    input.modelAgeSeconds > MAX_MODEL_AGE_SECONDS
+  ) {
+    return {
+      beachId: input.beachId,
+      level: 'gray',
+      score: null,
+      assessmentStatus: 'insufficient-evidence',
+      reasons: ['Forecast age is missing, invalid or outside the freshness limit.'],
+      provenance: 'unavailable',
+      disclaimer: DISCLAIMER,
+    };
+  }
+
+  if (!isValidNumber(input.waveHeightM) || input.waveHeightM < 0) {
+    return {
+      beachId: input.beachId,
+      level: 'gray',
+      score: null,
+      assessmentStatus: 'insufficient-evidence',
+      reasons: ['A valid wave-height value is unavailable.'],
+      provenance: 'unavailable',
+      disclaimer: DISCLAIMER,
+    };
+  }
+
+  // These are illustrative prototype thresholds, NOT official safety standards.
+  let level: PrototypeRiskLevel;
+  let score: number;
+
+  if (input.waveHeightM >= 2.5) {
+    level = 'red';
+    score = 90;
+    reasons.push('Illustrative rule: wave height is at least 2.5 m.');
+  } else if (input.waveHeightM >= 1.8) {
+    level = 'orange';
+    score = 70;
+    reasons.push('Illustrative rule: wave height is at least 1.8 m.');
+  } else if (input.waveHeightM >= 1.2) {
+    level = 'yellow';
+    score = 45;
+    reasons.push('Illustrative rule: wave height is at least 1.2 m.');
+  } else {
+    level = 'green';
+    score = 15;
+    reasons.push('Wave height is below the prototype thresholds.');
+  }
+
+  reasons.push(
+    'This result uses modelled wave height only; other hazards may be present.',
+  );
+
+  return {
+    beachId: input.beachId,
+    level,
+    score,
+    assessmentStatus: 'provisional',
+    reasons,
+    provenance: 'live-model',
+    disclaimer: DISCLAIMER,
+  };
+}
+
+== server\services\marineStorage.ts ==
+
+import type { Collection } from 'mongodb';
+import { getDb } from '../db/mongodb.js';
+import type { MarineConditions } from '../types/marine.js';
+
+const COLLECTION_NAME = 'marine_observations';
+
+export interface StoredMarineConditions extends MarineConditions {
+  _id?: import('mongodb').ObjectId;
+  storedAt: Date;
+}
+
+async function getCollection(): Promise<
+  Collection<StoredMarineConditions>
+> {
+  const db = await getDb();
+
+  return db.collection<StoredMarineConditions>(COLLECTION_NAME);
+}
+
+export async function storeMarineConditions(
+  conditions: MarineConditions,
+): Promise<void> {
+  const collection = await getCollection();
+
+  await collection.insertOne({
+    ...conditions,
+    storedAt: new Date(),
+  });
+}
+
+export async function getLatestMarineConditions(
+  beachId: string,
+): Promise<StoredMarineConditions | null> {
+  const collection = await getCollection();
+
+  return collection.findOne(
+    { beachId },
+    {
+      sort: { fetchedAt: -1 },
+    },
+  );
+}
+
+== server\types\marine.ts ==
+
+export type MarineDataSource = 'open-meteo-marine';
+
+export type MarineDataStatus = 'available' | 'stale' | 'unavailable';
+
+export interface MarineConditions {
+  beachId: string;
+  source: MarineDataSource;
+  status: MarineDataStatus;
+
+  coordinates: {
+    latitude: number;
+    longitude: number;
+  };
+
+  observedAt: string;
+  fetchedAt: string;
+
+  waveHeightM: number | null;
+  wavePeriodSeconds: number | null;
+  waveDirectionDegrees: number | null;
+
+  windWaveHeightM: number | null;
+  swellWaveHeightM: number | null;
+  swellWavePeriodSeconds: number | null;
+  swellWaveDirectionDegrees: number | null;
+
+  seaSurfaceTemperatureC: number | null;
+
+  provenance: 'modelled-forecast';
+  attribution: string;
+}
+
+export interface MarineProviderError {
+  source: MarineDataSource;
+  message: string;
+  occurredAt: string;
+}
+
+export interface BeachCoordinates {
+  beachId: string;
+  latitude: number;
+  longitude: number;
+}
+
+== server\index.ts ==
+
+import 'dotenv/config';
+import express, {
+  type Request,
+  type Response,
+  type NextFunction,
+} from 'express';
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+
+import healthHandler from '../api/health';
+import meHandler from '../api/me';
+import marineHandler from '../api/marine';
+import riskHandler from '../api/risk';
+import adminRolesHandler from '../api/admin/roles';
+
+const app = express();
+
+app.use(express.json());
+const allowedOrigins = new Set([
+  'https://beach-safety-platform.vercel.app',
+  'http://localhost:5173',
+  // Optional extra origins (for example a Vercel preview or custom domain), comma separated.
+  ...(process.env.CORS_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+]);
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization',
+    );
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  }
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
+  next();
+});
+function adaptVercelHandler(
+  handler: (
+    req: VercelRequest,
+    res: VercelResponse,
+  ) => unknown,
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const vercelReq = req as unknown as VercelRequest;
+    const vercelRes = res as unknown as VercelResponse;
+
+    Promise.resolve(handler(vercelReq, vercelRes)).catch(next);
+  };
+}
+
+app.all('/api/health', adaptVercelHandler(healthHandler));
+app.all('/api/me', adaptVercelHandler(meHandler));
+app.all('/api/marine', adaptVercelHandler(marineHandler));
+app.all('/api/risk', adaptVercelHandler(riskHandler));
+app.all('/api/admin/roles', adaptVercelHandler(adminRolesHandler));
+
+app.get('/', (_req: Request, res: Response) => {
+  res.status(200).json({
+    service: 'beach-safety-api',
+    status: 'ok',
+  });
+});
+
+app.use(
+  (
+    error: unknown,
+    _req: Request,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    console.error('Unhandled API error:', error);
+
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
+
+    res.status(500).json({ error: 'Internal server error' });
+  },
+);
+
+const port = Number(process.env.PORT) || 3000;
+
+app.listen(port, '0.0.0.0', () => {
+  console.log(`Beach Safety API listening on port ${port}`);
+});
+
+== src/App.tsx ==
+import { useEffect, useState } from 'react';
+import './styles/dashboard.css';
+import { AppShell } from './components/layout/AppShell';
+import { MonitoringPage } from './features/monitoring/MonitoringPage';
+import { useApiHealth } from './hooks/useApiHealth';
+import { LandingPage } from './landing';
+
+function getCurrentPath() {
+  return window.location.pathname.replace(/\/+$/, '') || '/';
+}
+
+export default function App() {
+  const [path, setPath] = useState(getCurrentPath);
+  const health = useApiHealth();
+
+  useEffect(() => {
+    const handlePopState = () => setPath(getCurrentPath());
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
+    // Support navigation between the landing page and the dashboard without a full reload.
+    const handleClick = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+
+      const link = target.closest('a');
+      if (!link || link.target === '_blank' || link.origin !== window.location.origin) return;
+
+      const nextPath = link.pathname.replace(/\/+$/, '') || '/';
+      if (nextPath !== '/' && nextPath !== '/dashboard') return;
+
+      // In-page anchors (#platform, #roles, #top ...) on the current page are left to the
+      // browser, so scrolling, smooth scrolling and back/forward all keep working.
+      if (nextPath === getCurrentPath() && link.hash) return;
+
+      event.preventDefault();
+      if (nextPath !== getCurrentPath()) {
+        window.history.pushState({}, '', nextPath + link.hash);
+        setPath(nextPath);
+      } else {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    document.addEventListener('click', handleClick);
+    return () => document.removeEventListener('click', handleClick);
+  }, []);
+
+  // After a page change, jump to the requested anchor or to the top of the new page.
+  useEffect(() => {
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    const anchor = id ? document.getElementById(id) : null;
+    if (anchor) anchor.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }, [path]);
+
+  useEffect(() => {
+    document.title =
+      path === '/dashboard'
+        ? 'Coastal Command · Beach Safety Intelligence Platform'
+        : 'Beach Safety Intelligence Platform';
+  }, [path]);
+
+  if (path !== '/dashboard') {
+    return (
+      <LandingPage
+        authSlot={
+          <a className="bs-btn bs-btn--secondary" href="/dashboard">
+            Authority dashboard
+          </a>
+        }
+      />
+    );
+  }
+
+  return (
+    <AppShell health={health}>
+      <MonitoringPage health={health} />
+    </AppShell>
+  );
+}
+
+== src/config.ts ==
+
+const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
+
+if (!publishableKey) {
+  throw new Error(
+    'Missing VITE_CLERK_PUBLISHABLE_KEY in your .env file',
+  )
+}
+
+export const CLERK_PUBLISHABLE_KEY = publishableKey
+
+== src/features/monitoring/MonitoringPage.tsx ==
+import { useState } from 'react';
+import { BEACHES, DEFAULT_BEACH_ID } from '../../data/beaches';
+import type { HealthState } from '../../hooks/useApiHealth';
+import { useMarineConditions } from '../../hooks/useMarineConditions';
+import type { BeachId, MapStatus } from '../../types/monitoring';
+import { CoastalMap } from './CoastalMap';
+import {
+  DataSourcesPanel,
+  EnvironmentStrip,
+  IncidentsPanel,
+  NoticeStrip,
+  PageFooter,
+  RiskLegend,
+  SimulatedBanner,
+  ZonesPanel,
+} from './panels';
+
+export function MonitoringPage({ health }: { health: HealthState }) {
+  const [beachId, setBeachId] = useState<BeachId>(DEFAULT_BEACH_ID);
+  const [showSimulated, setShowSimulated] = useState(false);
+  const [mapStatus, setMapStatus] = useState<MapStatus>('loading');
+  const { state: marine, retry } = useMarineConditions(beachId);
+
+  const beach = BEACHES.find((item) => item.id === beachId) ?? BEACHES[0];
+
+  return (
+    <div className="cc-page">
+      <NoticeStrip />
+
+      <div className="cc-controls">
+        <div className="cc-controls__station">
+          <span className="cc-controls__label" id="station-label">
+            Station
+          </span>
+          <div className="cc-seg" role="group" aria-labelledby="station-label">
+            {BEACHES.map((item) => {
+              const active = item.id === beach.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={active ? 'cc-seg__btn is-active' : 'cc-seg__btn'}
+                  aria-pressed={active}
+                  onClick={() => setBeachId(item.id)}
+                >
+                  <span className="cc-seg__name">{item.name}</span>
+                  <span className="cc-seg__coords">
+                    {item.lat.toFixed(4)}° N · {item.lng.toFixed(4)}° E
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="cc-controls__sector">{beach.sector}</span>
+        </div>
+
+        <label className="cc-switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={showSimulated}
+            onChange={(event) => setShowSimulated(event.target.checked)}
+          />
+          <span className="cc-switch__track" aria-hidden="true" />
+          <span className="cc-switch__text">
+            <span className="cc-switch__title">Demo data</span>
+            <span className="cc-switch__state">{showSimulated ? 'On · simulated' : 'Off'}</span>
+          </span>
+        </label>
+      </div>
+
+      {showSimulated && <SimulatedBanner beach={beach} />}
+
+      <EnvironmentStrip beach={beach} showSimulated={showSimulated} marine={marine} onRetry={retry} />
+
+      <div className="cc-workspace">
+        <section className="cc-panel cc-panel--map" aria-labelledby="map-heading">
+          <header className="cc-panel__head">
+            <div className="cc-panel__titles">
+              <h2 id="map-heading" className="cc-panel__title">
+                Coastal monitoring map
+              </h2>
+              <span className="cc-panel__meta">
+                {beach.locality}, {beach.state}
+              </span>
+            </div>
+          </header>
+          <CoastalMap beach={beach} showSimulated={showSimulated} onStatusChange={setMapStatus} />
+        </section>
+
+        <aside className="cc-side" aria-label="Hazards, incidents and risk categories">
+          <ZonesPanel beach={beach} showSimulated={showSimulated} />
+          <IncidentsPanel beach={beach} showSimulated={showSimulated} />
+          <RiskLegend />
+        </aside>
+      </div>
+
+      <DataSourcesPanel mapStatus={mapStatus} marine={marine} />
+
+      <PageFooter health={health} />
+    </div>
+  );
+}
+
+== src/types/monitoring.ts ==
+/**
+ * Where a piece of data comes from. Every value shown in the dashboard carries
+ * one of these so that real, entered and simulated data can never be confused.
+ *
+ * - live-model:        returned by a configured external model or API
+ * - authority-entered: entered by an authorized official (not built yet)
+ * - simulated:         demonstration data, never real conditions
+ * - unavailable:       nothing is connected or known
+ */
+export type DataProvenance =
+  | 'live-model'
+  | 'authority-entered'
+  | 'simulated'
+  | 'unavailable';
+
+/** Provisional prototype categories, not validated safety standards. */
+export type RiskLevel = 'red' | 'orange' | 'yellow' | 'green' | 'gray';
+
+/**
+ * Whether the OpenStreetMap basemap is actually delivering tiles.
+ * Measured in the browser from tile load/error events, not assumed.
+ */
+export type MapStatus = 'loading' | 'ready' | 'unavailable';
+
+export type BeachId = 'rushikonda' | 'rk-beach';
+
+export type MetricId =
+  | 'wave-height'
+  | 'wave-period'
+  | 'wind-speed'
+  | 'sea-temperature';
+
+export interface Beach {
+  id: BeachId;
+  name: string;
+  locality: string;
+  state: string;
+  lat: number;
+  lng: number;
+  zoom: number;
+  sector: string;
+}
+
+export interface SimulatedZone {
+  id: string;
+  beachId: BeachId;
+  label: string;
+  level: RiskLevel;
+  summary: string;
+  provenance: 'simulated';
+  centerOffset?: [number, number]; // [latOffset, lngOffset] for illustrative display on map
+}
+
+export interface SimulatedIncident {
+  id: string;
+  beachId: BeachId;
+  label: string;
+  status: string;
+  provenance: 'simulated';
+  centerOffset?: [number, number];
+}
+
+export interface SimulatedMetric {
+  id: MetricId;
+  value: string;
+  unit: string;
+  provenance: 'simulated';
+}
+
+== marine-integration.patch ==
+1485
+diff --git a/README.md b/README.md
+index c5a9056..e3d558c 100644
+--- a/README.md
++++ b/README.md
+@@ -64,3 +64,14 @@ file must be safe for anyone to read.
+   bundled into the frontend. Never put secrets in a `VITE_` variable.
+ - **Server-only:** `CLERK_SECRET_KEY`, `MONGODB_URI`, `MONGODB_DB_NAME`, `ADMIN_CLERK_USER_IDS`.
+   These belong in your local `.env` and in the Render service settings only.
++
++## Live marine conditions
++
++`GET /api/marine?beachId=rushikonda|rk-beach` returns modelled wave height, wave period and sea-surface
++temperature from the Open-Meteo Marine API. These are **model forecasts, not sensor observations**, and
++not a safety assessment. The server reuses a stored `marine_observations` record for 10 minutes, otherwise
++calls the provider (10 s timeout) and stores the result. If the provider fails it returns the last stored
++record flagged `fallback` (and `stale` after 3 h of model age), or HTTP 503 with no values. Missing fields
++stay `null`. Optional `CORS_ALLOWED_ORIGINS` (comma separated) allows extra browser origins.
++
++`vercel.json` rewrites non-API paths to `index.html` so `/dashboard` works on direct visits.
+diff --git a/api/marine.ts b/api/marine.ts
+new file mode 100644
+index 0000000..3deb7e8
+--- /dev/null
++++ b/api/marine.ts
+@@ -0,0 +1,87 @@
++import type { VercelRequest, VercelResponse } from '@vercel/node';
++import { getMarineBeach } from '../server/marine/beaches.js';
++import { fetchMarineConditions } from '../server/marine/openMeteo.js';
++import {
++  createMarineService,
++  withTimeout,
++} from '../server/marine/service.js';
++import type { MarineConditions } from '../server/types/marine.js';
++
++const DB_TIMEOUT_MS = 5_000;
++
++// Storage is loaded lazily so that a missing or unreachable database degrades
++// to "live data, not persisted" instead of failing every request.
++async function loadStorage() {
++  return import('../server/services/marineStorage.js');
+-- reverse check (read-only):
+git : error: patch failed: src/hooks/useMarineConditions.ts:1
+At line:10 char:213
++ ... ad-only):"; git apply --check --reverse marine-integration.patch 2>&1 ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (error: patch fa...Conditions.ts:1:String) [], RemoteExcept 
+   ion
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+error: src/hooks/useMarineConditions.ts: patch does not apply
+error: patch failed: server/index.ts:9
+error: server/index.ts: patch does not apply
+
+== npm run test (last 12 lines) ==
+[90mstderr[2m | tests/marine.test.ts[2m > [22m[2mGET /api/marine[2m > [22m[2mhides internal error details on unexpected failures
+[22m[39mGET /api/marine failed: mongodb://user:pass@host
+
+ [32mΓ£ô[39m tests/marine.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32mΓ£ô[39m tests/risk.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32mΓ£ô[39m tests/admin-roles.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m8 passed[39m[22m[90m (8)[39m
+[2m      Tests [22m [1m[32m52 passed[39m[22m[90m (52)[39m
+[2m   Start at [22m 20:22:25
+[2m   Duration [22m 641ms[2m (transform 46%, import 35%, tests 9%, worker 9%, environment 1%)[22m
+
+
+== npm run typecheck (last 12 lines) ==
+
+> beach-safety-platform@0.0.0 typecheck
+> tsc -b
+
+
+== npm run lint (last 12 lines) ==
+
+> beach-safety-platform@0.0.0 lint
+> eslint .
+
+
+C:\Users\santh\Projects\beach-safety-platform\server\db\mongodb.ts
+  17:3  warning  Unused eslint-disable directive (no problems were reported from 'no-var')
+
+Γ£û 1 problem (0 errors, 1 warning)
+  0 errors and 1 warning potentially fixable with the `--fix` option.
+
+
+== npm run build (last 12 lines) ==
+dist/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2   25.96 kB
+dist/assets/inter-latin-wght-normal-Dx4kXJAl.woff2          48.25 kB
+dist/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2      85.06 kB
+dist/assets/index-C-6wLnNb.css                              51.77 kB Γöé gzip:  14.56 kB
+dist/assets/index-CoygjDBI.js                              561.35 kB Γöé gzip: 164.74 kB
+
+[32mΓ£ô built in 600ms[39m
+[33m[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+
+== npm run build:render (last 12 lines) ==
+
+> beach-safety-platform@0.0.0 build:render
+> esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.js
+
+
+  dist-server\index.js  25.4kb
+
+Done in 17ms
+
+== live checks ==
+200 https://beach-safety-platform.onrender.com/api/health
+{"status":"ok","service":"beach-safety-platform","environment":"local","timestamp":"2026-10-24T14:52:53.120Z"}
+200 https://beach-safety-platform.onrender.com/api/marine?beachId=rushikonda
+{"beachId":"rushikonda","status":"available","source":"open-meteo-marine","provenance":"modelled-forecast","attribution":"Open-Meteo Marine API","notice":"Modelled forecast values for the surrounding sea area. These are not direct sensor observations, not a beach safety assessment, and do not detect rip currents or other hazards.","data":{"modelTime":"2026-10-24T14:45:00.000Z","fetchedAt":"2026-10...
+200 https://beach-safety-platform.onrender.com/api/risk?beachId=rushikonda
+{"assessment":{"beachId":"rushikonda","level":"green","score":15,"assessmentStatus":"provisional","reasons":["Wave height is below the prototype thresholds.","This result uses modelled wave height only; other hazards may be present."],"provenance":"live-model","disclaimer":"Prototype only. Not an official beach-safety assessment. Modelled wave forecasts cannot detect rip currents or establish that...
+200 https://beach-safety-platform.vercel.app/dashboard
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <!-- Applies the saved theme before first paint so there is no flash of the wrong theme.
+         Keep in sync with src/theme/the...
