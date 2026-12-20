@@ -7,6 +7,12 @@ const base = {
   evidenceStatus: 'available' as const,
   waveHeightM: 0.8,
   modelAgeSeconds: 600,
+  wavePeriodSeconds: 7,
+  waveDirectionDegrees: 120,
+  windWaveHeightM: 0.3,
+  swellWaveHeightM: 0.6,
+  swellWavePeriodSeconds: 8,
+  seaSurfaceTemperatureC: 28,
 };
 
 describe('assessBeachRisk', () => {
@@ -21,7 +27,7 @@ describe('assessBeachRisk', () => {
 
   it('uses higher prototype levels for higher wave heights', () => {
     expect(assessBeachRisk({ ...base, waveHeightM: 1.2 }).level)
-      .toBe('yellow');
+      .toBe('orange');
     expect(assessBeachRisk({ ...base, waveHeightM: 1.8 }).level)
       .toBe('orange');
     expect(assessBeachRisk({ ...base, waveHeightM: 2.5 }).level)
@@ -32,10 +38,10 @@ describe('assessBeachRisk', () => {
     expect(assessBeachRisk({ ...base, waveHeightM: 1.1999 }).level)
       .toBe('green');
     expect(assessBeachRisk({ ...base, waveHeightM: 1.2 }).level)
-      .toBe('yellow');
+      .toBe('orange');
 
     expect(assessBeachRisk({ ...base, waveHeightM: 1.7999 }).level)
-      .toBe('yellow');
+      .toBe('orange');
     expect(assessBeachRisk({ ...base, waveHeightM: 1.8 }).level)
       .toBe('orange');
 
@@ -152,6 +158,53 @@ describe('assessBeachRisk', () => {
     expect(result.level).toBe('red');
     expect(result.assessmentStatus).toBe('override');
     expect(result.provenance).toBe('authority-entered');
+  });
+
+  it('never gives green from wave height alone: an incomplete forecast is gray', () => {
+    const onlyHeight = {
+      beachId: 'rushikonda',
+      evidenceStatus: 'available' as const,
+      waveHeightM: 0.3,
+      modelAgeSeconds: 600,
+    };
+    const result = assessBeachRisk(onlyHeight);
+    expect(result.level).toBe('gray');
+    expect(result.score).toBeNull();
+    expect(result.reasons.join(' ')).toContain('incomplete');
+  });
+
+  it('names each missing field when a low forecast is incomplete', () => {
+    const result = assessBeachRisk({ ...base, wavePeriodSeconds: null, waveDirectionDegrees: null, swellWaveHeightM: null, windWaveHeightM: null });
+    expect(result.level).toBe('gray');
+    const text = result.reasons.join(' ');
+    expect(text).toContain('wave period');
+    expect(text).toContain('wave direction');
+    expect(text).toContain('swell or wind-wave height');
+  });
+
+  it('raises a low sea state one step for energetic long-period swell', () => {
+    const result = assessBeachRisk({ ...base, waveHeightM: 0.9, swellWaveHeightM: 1.0, swellWavePeriodSeconds: 12 });
+    expect(result.level).toBe('orange');
+    expect(result.reasons.join(' ')).toContain('long-period swell');
+  });
+
+  it('raises a low sea state one step for wind-wave chop', () => {
+    expect(assessBeachRisk({ ...base, waveHeightM: 1.0, windWaveHeightM: 1.2 }).level).toBe('orange');
+  });
+
+  it('raises orange to red with a modifier, and never lowers a level', () => {
+    expect(assessBeachRisk({ ...base, waveHeightM: 1.5, swellWaveHeightM: 1.4, swellWavePeriodSeconds: 11 }).level).toBe('red');
+    expect(assessBeachRisk({ ...base, waveHeightM: 3, swellWaveHeightM: 0.1, swellWavePeriodSeconds: 4, windWaveHeightM: 0.1 }).level).toBe('red');
+  });
+
+  it('does not let sea temperature or direction change the level', () => {
+    const a = assessBeachRisk({ ...base, seaSurfaceTemperatureC: 12, waveDirectionDegrees: 10 });
+    const b = assessBeachRisk({ ...base, seaSurfaceTemperatureC: 33, waveDirectionDegrees: 250 });
+    expect(a.level).toBe(b.level);
+  });
+
+  it('reports the methodology version', () => {
+    expect(assessBeachRisk(base).methodology).toBe('sea-state-indicator-v2');
   });
 
   it('includes an explanatory reason and safety disclaimer', () => {

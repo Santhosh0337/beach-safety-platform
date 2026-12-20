@@ -88,6 +88,7 @@ export interface RiskAssessmentDto {
   score: number | null;
   assessmentStatus: 'provisional' | 'insufficient-evidence' | 'override';
   reasons: string[];
+  provenance?: 'live-model' | 'unavailable' | 'authority-entered';
   disclaimer: string;
 }
 
@@ -110,6 +111,7 @@ export interface ApiErrorBody {
   fields?: Record<string, string>;
   recorded?: boolean;
   retryAfterSeconds?: number;
+  retryable?: boolean;
   assessment?: RiskAssessmentDto;
 }
 
@@ -125,8 +127,16 @@ export interface MarineResponse {
     fetchedAt: string;
     modelAgeSeconds: number | null;
     gridPoint: { latitude: number; longitude: number };
+    gridDistanceKm?: number | null;
+    gridSelection?: 'nearest-sea-cell' | 'offshore-probe' | null;
     waveHeightM: number | null;
     wavePeriodSeconds: number | null;
+    /** The API returns these too (modelled, beach-wide); they are optional here so older payloads still type-check. */
+    waveDirectionDegrees?: number | null;
+    windWaveHeightM?: number | null;
+    swellWaveHeightM?: number | null;
+    swellWavePeriodSeconds?: number | null;
+    swellWaveDirectionDegrees?: number | null;
     seaSurfaceTemperatureC: number | null;
   };
   cache: 'hit' | 'refreshed' | 'fallback';

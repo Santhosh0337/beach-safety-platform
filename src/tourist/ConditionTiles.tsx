@@ -58,9 +58,11 @@ export function ConditionTiles({ beachId, beachName }: { beachId: string; beachN
         <div className="vs-pad" role="alert">
           <p className="vs-error">Conditions are unavailable: {state.message}</p>
           <p className="vs-hint">No numbers are shown because none could be retrieved. This does not mean conditions are calm.</p>
-          <button type="button" className="vs-btn" onClick={reload}>
-            Try again
-          </button>
+          {state.body?.retryable !== false && (
+            <button type="button" className="vs-btn" onClick={reload}>
+              Try again
+            </button>
+          )}
         </div>
       )}
 
@@ -101,7 +103,8 @@ export function ConditionTiles({ beachId, beachName }: { beachId: string; beachN
           )}
           <p className="vs-conditions__foot">
             Modelled forecast for the sea area near {beachName} from {data.attribution}. It is not a measurement taken at the
-            beach.
+            beach. Model grid point {data.data.gridPoint.latitude.toFixed(2)}° N, {data.data.gridPoint.longitude.toFixed(2)}° E
+            {typeof data.data.gridDistanceKm === 'number' ? ` (${data.data.gridDistanceKm.toFixed(1)} km from the beach point)` : ''}.
           </p>
         </>
       )}

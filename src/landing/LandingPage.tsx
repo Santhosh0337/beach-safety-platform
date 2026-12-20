@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import '@fontsource-variable/inter';
 import './landing.css';
 import { SECTION_IDS } from './content';
 import { Footer } from './Footer';

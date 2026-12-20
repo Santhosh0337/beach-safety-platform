@@ -14,6 +14,11 @@ export interface MarineApiResponse {
     modelAgeSeconds: number | null;
     fetchedAgeSeconds: number;
     gridPoint: { latitude: number; longitude: number };
+    /** Optional: absent when the API is an older build or the stored record predates grid selection. */
+    gridDistanceKm?: number | null;
+    gridSelection?: 'nearest-sea-cell' | 'offshore-probe' | null;
+    requestPoint?: { latitude: number; longitude: number } | null;
+    qualityNotes?: string[];
     waveHeightM: number | null;
     wavePeriodSeconds: number | null;
     waveDirectionDegrees: number | null;

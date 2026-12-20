@@ -1,169 +1,167 @@
+import { normalizeUtcTimestamp } from './service.js';
+import { MAX_GRID_DISTANCE_KM, candidatePoints, coordinateProblem, distanceKm, gridProblem, type Candidate } from './seaCells.js';
+import type { BeachCoordinates, MarineConditions } from '../types/marine.js';
 
-import type {
-  BeachCoordinates,
-  MarineConditions,
-} from '../types/marine.js';
+export { MAX_GRID_DISTANCE_KM, distanceKm };
 
-const MARINE_API_URL =
-  'https://marine-api.open-meteo.com/v1/marine';
-
+const MARINE_API_URL = 'https://marine-api.open-meteo.com/v1/marine';
 const REQUEST_TIMEOUT_MS = 10_000;
+/** A model time further ahead than this is treated as invalid rather than as a forecast. */
+const MAX_FUTURE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Physical plausibility limits for the Indian region. A value outside its limit is dropped to null
+ * and noted, never clamped or replaced.
+ */
+const LIMITS = {
+  wave_height: { min: 0, max: 20 },
+  wave_period: { min: 0, max: 30 },
+  wave_direction: { min: 0, max: 360 },
+  wind_wave_height: { min: 0, max: 20 },
+  swell_wave_height: { min: 0, max: 20 },
+  swell_wave_period: { min: 0, max: 30 },
+  swell_wave_direction: { min: 0, max: 360 },
+  sea_surface_temperature: { min: 10, max: 40 },
+} as const;
+
+type Field = keyof typeof LIMITS;
 
 interface MarineApiResponse {
   latitude: number;
   longitude: number;
-  current?: {
-    time?: string;
-    wave_height?: number | null;
-    wave_period?: number | null;
-    wave_direction?: number | null;
-    wind_wave_height?: number | null;
-    swell_wave_height?: number | null;
-    swell_wave_period?: number | null;
-    swell_wave_direction?: number | null;
-    sea_surface_temperature?: number | null;
-  };
+  current?: { time?: string } & Partial<Record<Field, number | null>>;
 }
 
-/** Largest distance between a beach and the provider's sea grid point that is still accepted. */
-export const MAX_GRID_DISTANCE_KM = 50;
-
-export function distanceKm(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number,
-): number {
-  const toRad = (degrees: number) => (degrees * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+/** The provider cannot give a reliable forecast for this location. Not a transient failure. */
+export class MarineCoverageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MarineCoverageError';
+  }
 }
 
-async function fetchMarineApi(
-  url: URL,
-): Promise<MarineApiResponse> {
+class HttpClientError extends Error {}
+
+async function fetchMarineApi(url: URL): Promise<MarineApiResponse> {
   const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    REQUEST_TIMEOUT_MS,
-  );
-
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json' },
-    });
-
+    const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
     if (!response.ok) {
-      throw new Error(
-        `Open-Meteo returned HTTP ${response.status}`,
-      );
+      const message = `Open-Meteo returned HTTP ${response.status}`;
+      // A 4xx means this request point was refused (for example no data there): try another point.
+      // 5xx, timeouts and network errors are transient and are not retried at other points.
+      if (response.status >= 400 && response.status < 500) throw new HttpClientError(message);
+      throw new Error(message);
     }
-
     return (await response.json()) as MarineApiResponse;
   } finally {
     clearTimeout(timeout);
   }
 }
 
-export async function fetchMarineConditions(
-  beach: BeachCoordinates,
-): Promise<MarineConditions> {
+function buildUrl(point: Candidate): URL {
   const url = new URL(MARINE_API_URL);
-
-  url.searchParams.set('latitude', String(beach.latitude));
-  url.searchParams.set('longitude', String(beach.longitude));
-
-  url.searchParams.set(
-    'current',
-    [
-      'wave_height',
-      'wave_period',
-      'wave_direction',
-      'wind_wave_height',
-      'swell_wave_height',
-      'swell_wave_period',
-      'swell_wave_direction',
-      'sea_surface_temperature',
-    ].join(','),
-  );
-
+  url.searchParams.set('latitude', point.latitude.toFixed(5));
+  url.searchParams.set('longitude', point.longitude.toFixed(5));
+  url.searchParams.set('current', Object.keys(LIMITS).join(','));
   url.searchParams.set('timezone', 'UTC');
   url.searchParams.set('cell_selection', 'sea');
+  return url;
+}
 
-  const response = await fetchMarineApi(url);
+function checked(current: NonNullable<MarineApiResponse['current']>, field: Field, notes: string[]): number | null {
+  const value = current[field];
+  if (value === null || value === undefined) return null;
+  const { min, max } = LIMITS[field];
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    notes.push(`${field} returned an invalid value and was ignored`);
+    return null;
+  }
+  return value;
+}
+
+/** Validates one provider answer for one beach. Returns a record, or the reason it was refused. */
+function accept(
+  beach: BeachCoordinates,
+  point: Candidate,
+  response: MarineApiResponse,
+  nowMs: number,
+): { record: MarineConditions } | { reason: string } {
   const current = response.current;
+  if (!current?.time) return { reason: 'Open-Meteo returned no current marine timestamp' };
 
-  if (!current?.time) {
-    throw new Error(
-      'Open-Meteo returned no current marine timestamp',
-    );
-  }
+  const modelTime = normalizeUtcTimestamp(current.time);
+  if (modelTime === null) return { reason: 'Open-Meteo returned an unreadable model timestamp' };
+  if (Date.parse(modelTime) - nowMs > MAX_FUTURE_MS) return { reason: 'Open-Meteo returned a model timestamp in the future' };
 
-  const fetchedAt = new Date().toISOString();
+  const problem = gridProblem(beach, response.latitude, response.longitude);
+  if (problem) return { reason: problem };
 
-  // The provider returns the nearest sea grid cell. If that cell is far from the beach, the forecast
-  // would describe a different stretch of sea, so it is refused rather than shown for this beach.
-  if (
-    typeof response.latitude !== 'number' ||
-    typeof response.longitude !== 'number' ||
-    distanceKm(beach.latitude, beach.longitude, response.latitude, response.longitude) >
-      MAX_GRID_DISTANCE_KM
-  ) {
-    throw new Error(
-      'Open-Meteo returned a model grid point too far from the requested location',
-    );
-  }
+  const notes: string[] = [];
+  const v = (field: Field) => checked(current, field, notes);
+  const waveHeight = v('wave_height');
+  const wavePeriod = v('wave_period');
+  const seaTemp = v('sea_surface_temperature');
 
-  const numberOrNull = (
-    value: number | null | undefined,
-  ): number | null =>
-    typeof value === 'number' && Number.isFinite(value)
-      ? value
-      : null;
-
-  const primaryValues = [
-    current.wave_height,
-    current.wave_period,
-    current.sea_surface_temperature,
-  ].map(numberOrNull);
-
-  // No usable measurement at all: report unavailable instead of an empty "available" record.
-  if (primaryValues.every((value) => value === null)) {
-    throw new Error(
-      'Open-Meteo returned no usable marine values for this location',
-    );
+  // No usable primary measurement: unavailable, not an empty "available" record.
+  if (waveHeight === null && wavePeriod === null && seaTemp === null) {
+    return { reason: 'Open-Meteo returned no usable marine values for this location' };
   }
 
   return {
-    beachId: beach.beachId,
-    source: 'open-meteo-marine',
-    status: 'available',
-    coordinates: {
-      latitude: response.latitude,
-      longitude: response.longitude,
+    record: {
+      beachId: beach.beachId,
+      source: 'open-meteo-marine',
+      status: 'available',
+      coordinates: { latitude: response.latitude, longitude: response.longitude },
+      observedAt: current.time,
+      fetchedAt: new Date(nowMs).toISOString(),
+      waveHeightM: waveHeight,
+      wavePeriodSeconds: wavePeriod,
+      waveDirectionDegrees: v('wave_direction'),
+      windWaveHeightM: v('wind_wave_height'),
+      swellWaveHeightM: v('swell_wave_height'),
+      swellWavePeriodSeconds: v('swell_wave_period'),
+      swellWaveDirectionDegrees: v('swell_wave_direction'),
+      seaSurfaceTemperatureC: seaTemp,
+      provenance: 'modelled-forecast',
+      attribution: 'Open-Meteo Marine API',
+      requestPoint: { latitude: point.latitude, longitude: point.longitude },
+      gridSelection: point.selection,
+      gridDistanceKm: Math.round(distanceKm(beach.latitude, beach.longitude, response.latitude, response.longitude) * 10) / 10,
+      qualityNotes: notes,
     },
-    observedAt: current.time,
-    fetchedAt,
-    waveHeightM: numberOrNull(current.wave_height),
-    wavePeriodSeconds: numberOrNull(current.wave_period),
-    waveDirectionDegrees: numberOrNull(current.wave_direction),
-    windWaveHeightM: numberOrNull(current.wind_wave_height),
-    swellWaveHeightM: numberOrNull(current.swell_wave_height),
-    swellWavePeriodSeconds: numberOrNull(
-      current.swell_wave_period,
-    ),
-    swellWaveDirectionDegrees: numberOrNull(
-      current.swell_wave_direction,
-    ),
-    seaSurfaceTemperatureC: numberOrNull(
-      current.sea_surface_temperature,
-    ),
-    provenance: 'modelled-forecast',
-    attribution: 'Open-Meteo Marine API',
   };
+}
+
+/**
+ * Requests modelled marine conditions for a beach, selecting the model grid point from its
+ * coordinates. Throws MarineCoverageError when no reliable grid point exists for the location, and
+ * a plain Error for transient provider failures (the caller may retry those later).
+ */
+export async function fetchMarineConditions(beach: BeachCoordinates, nowMs: number = Date.now()): Promise<MarineConditions> {
+  const bad = coordinateProblem(beach.latitude, beach.longitude);
+  if (bad) throw new MarineCoverageError(`Invalid beach location: ${bad}`);
+
+  const reasons: string[] = [];
+  for (const point of candidatePoints(beach)) {
+    const label = point.selection === 'nearest-sea-cell' ? 'nearest sea cell' : `offshore probe ${point.offsetKm} km`;
+    let response: MarineApiResponse;
+    try {
+      response = await fetchMarineApi(buildUrl(point));
+    } catch (error) {
+      if (error instanceof HttpClientError) {
+        reasons.push(`${label}: ${error.message}`);
+        continue;
+      }
+      throw error;
+    }
+
+    const result = accept(beach, point, response, nowMs);
+    if ('record' in result) return result.record;
+    reasons.push(`${label}: ${result.reason}`);
+  }
+
+  throw new MarineCoverageError(`No reliable model grid point for this beach. ${reasons.join('; ')}`);
 }

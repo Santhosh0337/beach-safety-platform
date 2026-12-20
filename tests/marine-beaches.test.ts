@@ -4,6 +4,7 @@ import { MAX_GRID_DISTANCE_KM, distanceKm, fetchMarineConditions } from '../serv
 import { createMarineService } from '../server/marine/service';
 import type { MarineConditions } from '../server/types/marine';
 import { BEACHES } from '../shared/geo/beaches';
+import { destinationPoint, seawardBearing } from '../shared/geo/coast';
 
 describe('marine beaches come from the central registry', () => {
   it('keeps the existing ids and coordinates working', () => {
@@ -27,12 +28,20 @@ describe('marine beaches come from the central registry', () => {
   });
 });
 
+function gridFor(beachId: string): { latitude: number; longitude: number } {
+  const beach = BEACHES.find((b) => b.id === beachId);
+  const bearing = seawardBearing(beachId);
+  if (!beach || bearing === undefined) throw new Error(`no beach ${beachId}`);
+  return destinationPoint(beach.lat, beach.lng, bearing, 5);
+}
+
 function record(beachId: string, wave: number): MarineConditions {
   return {
     beachId,
     source: 'open-meteo-marine',
     status: 'available',
-    coordinates: { latitude: 13, longitude: 80 },
+    // A plausible grid point 5 km seaward of the beach, as a real stored record would carry.
+    coordinates: gridFor(beachId),
     observedAt: new Date().toISOString(),
     fetchedAt: new Date().toISOString(),
     waveHeightM: wave,
@@ -155,6 +164,6 @@ describe('Open-Meteo adapter guards', () => {
     expect(Math.round(distanceKm(13, 80, 13, 80))).toBe(0);
     const d = distanceKm(17.7825, 83.3851, 17.79, 83.46);
     expect(d > 5 && d < 12).toBe(true);
-    expect(MAX_GRID_DISTANCE_KM).toBe(50);
+    expect(MAX_GRID_DISTANCE_KM).toBe(40);
   });
 });

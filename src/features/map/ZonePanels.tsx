@@ -9,8 +9,10 @@ import {
   type BeachZone,
   type ZoneLevel,
 } from '../../../shared/geo/zones';
+import type { MarineResponse } from '../../tourist/types';
+import { useResource } from '../../tourist/useResource';
 
-const LEVELS: readonly ZoneLevel[] = ['green', 'yellow', 'red', 'gray'];
+const LEVELS: readonly ZoneLevel[] = ['green', 'orange', 'red', 'gray'];
 
 const CLASSIFICATION_LABEL: Record<BeachZone['classification'], string> = {
   low: 'Lower risk',
@@ -44,7 +46,7 @@ function Swatch({ level, simulated }: { level: ZoneLevel; simulated?: boolean })
 }
 
 /** What each map colour means. Shown next to every beach map, in both dashboards. */
-export function ZoneLegend({ showSimulatedKey }: { showSimulatedKey: boolean }) {
+export function ZoneLegend({ showSimulatedKey, geometryNote }: { showSimulatedKey: boolean; geometryNote?: string }) {
   return (
     <section className="ds-card" aria-labelledby="ds-legend-title">
       <header className="ds-card__head">
@@ -73,8 +75,58 @@ export function ZoneLegend({ showSimulatedKey }: { showSimulatedKey: boolean }) 
             </span>
           </div>
         )}
+        {geometryNote && <p className="ds-hint ds-legend__note">{geometryNote}</p>}
       </div>
     </section>
+  );
+}
+
+const fmtNumber = (value: number | null | undefined, unit: string, digits = 1) =>
+  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(digits)} ${unit}` : null;
+const fmtDegrees = (value: number | null | undefined) =>
+  typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value)}°` : null;
+
+/**
+ * Modelled marine readings for a live zone. Fetched only when such a zone is selected, so the map does
+ * not make an extra request for readings nobody looked at. Missing fields are omitted, never shown as zero.
+ */
+function LiveReadings({ beachId }: { beachId: string }) {
+  const { state } = useResource<MarineResponse>(`/api/marine?beachId=${encodeURIComponent(beachId)}`, false);
+  if (state.kind === 'loading') return <span>Loading forecast readings…</span>;
+  if (state.kind === 'error') return <span>Forecast readings could not be loaded: {state.message}</span>;
+  if (state.kind !== 'ok') return null;
+  const d = state.data.data;
+  const rows: [string, string | null][] = [
+    ['Wave height', fmtNumber(d.waveHeightM, 'm')],
+    ['Wave period', fmtNumber(d.wavePeriodSeconds, 's')],
+    ['Wave direction', fmtDegrees(d.waveDirectionDegrees)],
+    ['Swell height', fmtNumber(d.swellWaveHeightM, 'm')],
+    ['Swell period', fmtNumber(d.swellWavePeriodSeconds, 's')],
+    ['Swell direction', fmtDegrees(d.swellWaveDirectionDegrees)],
+    ['Wind-wave height', fmtNumber(d.windWaveHeightM, 'm')],
+    ['Sea-surface temperature', fmtNumber(d.seaSurfaceTemperatureC, '°C')],
+  ];
+  const shown = rows.filter((row): row is [string, string] => row[1] !== null);
+  return (
+    <span>
+      {shown.length === 0 ? (
+        'The forecast reported no readings.'
+      ) : (
+        <span className="ds-readings">
+          {shown.map(([name, value]) => (
+            <span key={name} className="ds-readings__row">
+              <span className="ds-readings__k">{name}</span>
+              <span>{value}</span>
+            </span>
+          ))}
+        </span>
+      )}
+      <span className="ds-readings__note">
+        Modelled forecast for the whole beach area (nearest sea grid point
+        {typeof d.gridDistanceKm === 'number' ? `, about ${d.gridDistanceKm.toFixed(1)} km away` : ''}), not a measurement at this spot.
+        {state.data.status === 'stale' ? ' These values are stale (older than the freshness limit).' : ''}
+      </span>
+    </span>
   );
 }
 
@@ -118,20 +170,22 @@ export function ZoneDetail({
   zone,
   includeSimulated,
   variant,
+  emptyMessage,
 }: {
   beach: Beach;
   zones: readonly BeachZone[];
   zone: BeachZone | null;
   includeSimulated: boolean;
   variant: 'visitor' | 'authority';
+  emptyMessage?: string | null;
 }) {
   if (zones.length === 0) {
     return (
       <div className="ds-detail" role="status">
-        <p className="ds-detail__title">{NO_ZONE_DATA_MESSAGE}</p>
+        <p className="ds-detail__title">{emptyMessage ?? NO_ZONE_DATA_MESSAGE}</p>
         <p className="ds-hint">
           {includeSimulated
-            ? `No demonstration zones are defined for ${beach.name} either.`
+            ? `No demonstration overlay is available for ${beach.name}. This does not describe real conditions.`
             : 'Without verified zones, no part of this beach is marked lower risk. Missing data is never treated as safe.'}
         </p>
       </div>
@@ -150,9 +204,11 @@ export function ZoneDetail({
   const provenance =
     zone.source === 'simulated'
       ? 'SIMULATED demonstration data. Not live and not real.'
-      : zone.source === 'authority'
-        ? 'Manually provided by an authority.'
-        : 'Verified record.';
+      : zone.source === 'live-model'
+        ? 'Computed from a modelled marine forecast. Not a surveyed zone and not a safety assessment.'
+        : zone.source === 'authority'
+          ? 'Manually provided by an authority.'
+          : 'Verified record.';
 
   return (
     <div className="ds-detail" aria-live="polite">
@@ -178,14 +234,61 @@ export function ZoneDetail({
           {SOURCE_LABEL[zone.source]}
           {zone.sourceName ? ` · ${zone.sourceName}` : ''}
         </dd>
+        {zone.section && (
+          <>
+            <dt>Section</dt>
+            <dd>Zone {zone.section} along the shore</dd>
+          </>
+        )}
+        <dt>Marine readings</dt>
+        <dd>
+          {zone.source === 'simulated' ? (
+            zone.sampleReadings ? (
+              <span>
+                <span className="ds-readings">
+                  <span className="ds-readings__row">
+                    <span className="ds-readings__k">Wave height</span>
+                    <span>{zone.sampleReadings.waveHeightM.toFixed(1)} m</span>
+                  </span>
+                  <span className="ds-readings__row">
+                    <span className="ds-readings__k">Wave period</span>
+                    <span>{zone.sampleReadings.wavePeriodSeconds.toFixed(0)} s</span>
+                  </span>
+                  <span className="ds-readings__row">
+                    <span className="ds-readings__k">Wave direction</span>
+                    <span>{zone.sampleReadings.waveDirectionDegrees}°</span>
+                  </span>
+                </span>
+                <span className="ds-readings__note">SIMULATED sample values for display only. The demonstration colours are not calculated from them.</span>
+              </span>
+            ) : (
+              'No readings. Evidence for this sample zone is unknown.'
+            )
+          ) : zone.source === 'live-model' || zone.source === 'authority' ? (
+            <LiveReadings beachId={zone.beachId} />
+          ) : (
+            'No marine readings are attached to this record.'
+          )}
+        </dd>
         <dt>Last updated</dt>
-        <dd>{formatWhen(zone.updatedAt)}</dd>
+        <dd>{zone.source === 'simulated' ? 'Not applicable: simulated sample, no real update time.' : formatWhen(zone.updatedAt)}</dd>
         <dt>Information type</dt>
         <dd>{provenance}</dd>
+        {zone.geometryBasis && (
+          <>
+            <dt>Outline basis</dt>
+            <dd>
+              {zone.geometryBasis.summary}
+              {zone.geometryBasis.attribution ? ` ${zone.geometryBasis.attribution}` : ''}
+            </dd>
+          </>
+        )}
         {variant === 'authority' && (
           <>
             <dt>Zone ID</dt>
             <dd className="cc-mono">{zone.id}</dd>
+            <dt>Source key</dt>
+            <dd className="cc-mono">{zone.source}</dd>
           </>
         )}
       </dl>

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BEACHES } from '../shared/geo/beaches';
+import { getMapAnchor } from '../shared/geo/mapAnchors';
+import { distanceKm } from '../shared/geo/coast';
+import { MAX_DISPLAY_DISTANCE_KM, getShoreline, ringIsSimple } from '../shared/geo/shoreline';
+import { mappedFixture } from './fixtures/shoreline';
 import {
   NO_ZONE_DATA_MESSAGE,
   SIMULATED_ZONES,
@@ -7,6 +11,7 @@ import {
   ZONE_LEVEL_COLOR,
   displayLevel,
   geometryProblem,
+  buildLiveIndicatorZone,
   getZonesForBeach,
   isValidZone,
   type BeachZone,
@@ -66,9 +71,9 @@ describe('zone geometry validation', () => {
 describe('zone display level: unknown is never safer than recorded', () => {
   const day = '2026-10-30T10:00:00Z';
 
-  it('maps high to red, moderate to yellow and unknown to gray', () => {
+  it('maps high to red, moderate to orange and unknown to gray', () => {
     expect(displayLevel(zone({ classification: 'high' })).level).toBe('red');
-    expect(displayLevel(zone({ classification: 'moderate' })).level).toBe('yellow');
+    expect(displayLevel(zone({ classification: 'moderate' })).level).toBe('orange');
     expect(displayLevel(zone({ classification: 'unknown' })).level).toBe('gray');
   });
 
@@ -90,9 +95,15 @@ describe('zone display level: unknown is never safer than recorded', () => {
     }
   });
 
-  it('never shows a simulated zone as green, even if marked low', () => {
+  it('shows a simulated low zone as green only with a SIMULATED note, never as a verified result', () => {
     const result = displayLevel(zone({ classification: 'low', source: 'simulated', reason: 'Demo', updatedAt: day }));
-    expect(result.level).toBe('gray');
+    expect(result.level).toBe('green');
+    expect(result.note).toContain('SIMULATED');
+  });
+
+  it('shows a live-model low zone green only with a reason and a model time', () => {
+    expect(displayLevel(zone({ classification: 'low', source: 'live-model', reason: 'Complete low sea state', updatedAt: day })).level).toBe('green');
+    expect(displayLevel(zone({ classification: 'low', source: 'live-model', reason: 'Complete low sea state' })).level).toBe('gray');
   });
 
   it('uses four distinct colours for the four levels', () => {
@@ -114,35 +125,68 @@ describe('zones per beach', () => {
     const rk = getZonesForBeach('rk-beach', { includeSimulated: true });
     expect(rushikonda.length).toBeGreaterThan(0);
     expect(rk.length).toBeGreaterThan(0);
+    expect(rk).toHaveLength(4);
     for (const z of rushikonda) expect(z.beachId).toBe('rushikonda');
     for (const z of rk) expect(z.beachId).toBe('rk-beach');
     const rkIds = rk.map((z) => z.id);
     expect(rushikonda.filter((z) => rkIds.includes(z.id))).toHaveLength(0);
   });
 
-  it('does not invent demonstration zones for any other beach', () => {
+  it('provides all four colours for every registered beach except the explicitly unresolved Om Beach corridor', () => {
     for (const beach of BEACHES) {
-      if (beach.id === 'rushikonda' || beach.id === 'rk-beach') continue;
-      expect(getZonesForBeach(beach.id, { includeSimulated: true })).toHaveLength(0);
+      const levels = getZonesForBeach(beach.id, { includeSimulated: true }).map((z) => displayLevel(z).level);
+      // Om Beach's intricate mapped headlands need segment-level geographic review.
+      // Permit an explicit absence, not a straight fallback, until that review is complete.
+      if (beach.id === 'om-beach' && levels.length === 0) {
+        expect(getShoreline(beach.id)?.source).toBe('osm-coastline');
+        continue;
+      }
+      expect([...levels].sort(), beach.id).toEqual(['gray', 'green', 'orange', 'red']);
     }
+  });
+
+  it('creates no demonstration zones for an unregistered beach', () => {
     expect(getZonesForBeach('atlantis', { includeSimulated: true })).toHaveLength(0);
+  });
+
+  it('varies the order of demonstration colours between beaches', () => {
+    const orders = new Set(BEACHES.map((b) => getZonesForBeach(b.id, { includeSimulated: true }).map((z) => z.classification).join(',')));
+    expect(orders.size).toBeGreaterThan(1);
+  });
+
+  it('builds a live indicator only from a real level, and keeps gray gray', () => {
+    const day = '2026-10-30T10:00:00Z';
+    const gray = buildLiveIndicatorZone('marina-chennai', { level: 'gray', reasons: ['Marine forecast evidence is unavailable.'], modelTime: null }, mappedFixture);
+    expect(gray && displayLevel(gray).level).toBe('gray');
+    expect(gray?.source).toBe('live-model');
+    const orange = buildLiveIndicatorZone('marina-chennai', { level: 'orange', reasons: ['x'], modelTime: day }, mappedFixture);
+    expect(orange && displayLevel(orange).level).toBe('orange');
+    expect(buildLiveIndicatorZone('atlantis', { level: 'green', reasons: ['x'], modelTime: day })).toBeNull();
+  });
+
+  it('never turns a missing live model time into green', () => {
+    const noTime = buildLiveIndicatorZone('marina-chennai', { level: 'green', reasons: ['Lower assessed sea-state risk'], modelTime: null }, mappedFixture);
+    expect(noTime && displayLevel(noTime).level).toBe('gray');
   });
 
   it('labels every simulated zone as simulated and keeps it near its own beach', () => {
     for (const z of SIMULATED_ZONES) {
       expect(z.source).toBe('simulated');
       expect(isValidZone(z)).toBe(true);
-      const beach = BEACHES.find((b) => b.id === z.beachId);
-      const [lng, lat] = (z.geometry.type === 'Polygon' ? z.geometry.coordinates[0][0] : z.geometry.coordinates[0][0][0]) as [number, number];
-      expect(Math.abs(lat - (beach?.lat ?? 0)) < 0.01 && Math.abs(lng - (beach?.lng ?? 0)) < 0.01).toBe(true);
+      const beach = getMapAnchor(z.beachId);
+      if (!beach) throw new Error(`Unknown beach ${z.beachId}`);
+      const rings = z.geometry.type === 'Polygon' ? z.geometry.coordinates : z.geometry.coordinates.flat();
+      for (const ring of rings) {
+        expect(ringIsSimple(ring), z.id).toBe(true);
+        for (const [lng,lat] of ring) expect(distanceKm(beach.lat,beach.lng,lat,lng), z.id).toBeLessThanOrEqual(MAX_DISPLAY_DISTANCE_KM);
+      }
     }
     expect(new Set(SIMULATED_ZONES.map((z) => z.id)).size).toBe(SIMULATED_ZONES.length);
   });
 
-  it('never displays any zone in the data as green', () => {
-    for (const z of [...VERIFIED_ZONES, ...SIMULATED_ZONES]) {
-      expect(displayLevel(z).level).not.toBe('green');
-    }
+  it('never displays a non-simulated stored zone as green, and keeps every green demo zone labelled simulated', () => {
+    for (const z of VERIFIED_ZONES) expect(displayLevel(z).level).not.toBe('green');
+    for (const z of SIMULATED_ZONES) expect(z.source).toBe('simulated');
   });
 
   it('drops inactive zones and zones with invalid geometry before they reach a map', () => {

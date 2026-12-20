@@ -248,7 +248,8 @@
   line-height: 1.2;
 }
 .vs-brand__name {
-  font: 800 17px/1.2 var(--vs-font-head);
+  font: 700 25px/1 var(--font-brand);
+  letter-spacing: -0.025em;
 }
 .vs-brand__sub {
   font-size: 12px;

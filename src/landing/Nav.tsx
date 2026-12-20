@@ -81,11 +81,9 @@ export function Nav({ authSlot, activeId }: NavProps) {
   return (
     <nav ref={navRef} className="bs-nav" data-solid={scrolled || menuOpen} aria-label="Primary">
       <div className="bs-container bs-nav__bar">
-        <a className="bs-brand" href="#top" aria-label="Beach Safety Intelligence Platform, back to top">
+        <a className="bs-brand" href="#top" aria-label="Alai, back to top">
           <BrandMark />
-          <span className="bs-brand__text">
-            BEACH SAFETY<span className="bs-brand__sub"> / INTELLIGENCE</span>
-          </span>
+          <span className="bs-brand__text">Alai</span>
         </a>
 
         {isCompact ? (

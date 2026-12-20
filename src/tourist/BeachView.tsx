@@ -45,7 +45,7 @@ export function BeachView({
             <RiskCard
               beachId={beach.id}
               beachName={beach.name}
-              extraNote={`The prototype applies one generic wave-height rule to every beach. It has not been validated for ${beach.name}.`}
+              extraNote={`The prototype applies the same illustrative sea-state rules to every beach. They have not been validated for ${beach.name}.`}
             />
             <ConditionTiles beachId={beach.id} beachName={beach.name} />
           </div>
@@ -63,8 +63,8 @@ export function BeachView({
             Beach safety map
           </h2>
           <p className="vs-hint">
-            Zones are coloured only from verified or authority records. Where none exist, the map shows none, and nothing is
-            assumed safe.
+            Live information is beach-wide unless verified zone records are available. No colour or absence of a colour
+            establishes that an area is safe.
           </p>
         </div>
         <label className="vs-demo">

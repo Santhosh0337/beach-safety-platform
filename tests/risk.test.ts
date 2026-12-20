@@ -54,6 +54,12 @@ const freshConditions = {
     provenance: 'modelled-forecast',
     data: {
       waveHeightM: 0.8,
+      wavePeriodSeconds: 7,
+      waveDirectionDegrees: 120,
+      windWaveHeightM: 0.3,
+      swellWaveHeightM: 0.6,
+      swellWavePeriodSeconds: 8,
+      seaSurfaceTemperatureC: 28,
       modelAgeSeconds: 600,
       modelTime: '2026-10-24T12:00:00.000Z',
       fetchedAt: '2026-10-24T12:10:00.000Z',

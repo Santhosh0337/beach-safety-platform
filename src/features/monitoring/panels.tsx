@@ -334,8 +334,12 @@ export function EnvironmentStrip({
             open-meteo.com
           </a>
           ). Model grid point {marine.response.data.gridPoint.latitude.toFixed(2)}° N,{' '}
-          {marine.response.data.gridPoint.longitude.toFixed(2)}° E. Wave direction and swell detail are
-          stored but not displayed here.
+          {marine.response.data.gridPoint.longitude.toFixed(2)}° E
+          {typeof marine.response.data.gridDistanceKm === 'number'
+            ? ` (${marine.response.data.gridDistanceKm.toFixed(1)} km from the beach reference point)`
+            : ''}
+          {marine.response.data.gridSelection === 'offshore-probe' ? ', found by an offshore probe' : ''}. Wave
+          direction and swell detail are stored but not displayed here.
         </p>
       )}
 

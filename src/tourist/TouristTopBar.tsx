@@ -7,11 +7,11 @@ export function TouristTopBar() {
     <header className="vs-topbar">
       <div className="vs-wrap vs-topbar__in">
         <div className="vs-topbar__left">
-          <a className="vs-brand" href="/" aria-label="Beach Safety, home page">
+          <a className="vs-brand" href="/" aria-label="Alai, home page">
             <LogoMark />
             <span className="vs-brand__text">
-              <span className="vs-brand__name">Beach Safety</span>
-              <span className="vs-brand__sub">India</span>
+              <span className="vs-brand__name">Alai</span>
+              <span className="vs-brand__sub">Visitor safety · India</span>
             </span>
           </a>
           <span className="vs-tag">Prototype</span>

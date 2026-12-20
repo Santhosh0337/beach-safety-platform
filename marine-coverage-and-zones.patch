@@ -1,0 +1,2358 @@
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/api/risk.ts m/api/risk.ts
+--- a/api/risk.ts	2026-10-28 00:00:24.000000000 +0000
++++ b/api/risk.ts	2026-11-04 04:54:38.077970201 +0000
+@@ -120,6 +120,12 @@
+         evidenceStatus,
+         waveHeightM: result.body.data.waveHeightM,
+         modelAgeSeconds: result.body.data.modelAgeSeconds,
++        wavePeriodSeconds: result.body.data.wavePeriodSeconds,
++        waveDirectionDegrees: result.body.data.waveDirectionDegrees,
++        windWaveHeightM: result.body.data.windWaveHeightM,
++        swellWaveHeightM: result.body.data.swellWaveHeightM,
++        swellWavePeriodSeconds: result.body.data.swellWavePeriodSeconds,
++        seaSurfaceTemperatureC: result.body.data.seaSurfaceTemperatureC,
+         criticalHazardConfirmed,
+       });
+ 
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/scripts/marine-coverage-report.ts m/scripts/marine-coverage-report.ts
+--- a/scripts/marine-coverage-report.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/scripts/marine-coverage-report.ts	2026-11-03 20:26:50.371230952 +0000
+@@ -0,0 +1,68 @@
++/**
++ * Marine coverage report. Calls the REAL Open-Meteo Marine API through the same adapter the server
++ * uses, for a list of beaches, and prints a Markdown table. It does not touch MongoDB.
++ *
++ *   npx tsx scripts/marine-coverage-report.ts                 # the ten requested beaches
++ *   npx tsx scripts/marine-coverage-report.ts --all           # every registered beach
++ *   npx tsx scripts/marine-coverage-report.ts puri baga       # chosen beach ids
++ *   npx tsx scripts/marine-coverage-report.ts --dry           # no network: only the request points
++ *
++ * A beach is reported as SUPPORTED only when the adapter returned a record whose grid point passed
++ * validation AND at least one measurement is present. An HTTP 200 alone proves nothing.
++ */
++import { BEACHES } from '../shared/geo/beaches';
++import { seawardBearing } from '../shared/geo/coast';
++import { MarineCoverageError, fetchMarineConditions } from '../server/marine/openMeteo';
++import { candidatePoints, gridProblem } from '../server/marine/seaCells';
++import { getMarineBeach } from '../server/marine/beaches';
++
++const REQUESTED = ['rushikonda', 'rk-beach', 'marina-chennai', 'varkala', 'baga', 'juhu', 'gokarna', 'puri', 'digha', 'mandvi'];
++
++const args = process.argv.slice(2);
++const dry = args.includes('--dry');
++const ids = args.includes('--all') ? BEACHES.map((b) => b.id) : args.filter((a) => !a.startsWith('--')).length > 0 ? args.filter((a) => !a.startsWith('--')) : REQUESTED;
++
++const f = (n: number | null | undefined, d = 4) => (typeof n === 'number' ? n.toFixed(d) : '-');
++
++async function main() {
++  const rows: string[] = [];
++  const header = dry
++    ? '| Beach | Beach lat, lng | Seaward bearing | Request points (nearest-sea-cell, then probes) |\n|---|---|---|---|'
++    : '| Beach | Beach lat, lng | Request point | Grid point | Grid km | Selection | Result | Values (Hs/Tp/dir/SST) | Model time (UTC) | Model age | Automatic grid check | Reason |\n|---|---|---|---|---|---|---|---|---|---|---|---|';
++
++  for (const id of ids) {
++    const beach = getMarineBeach(id);
++    if (!beach) {
++      rows.push(`| ${id} | not registered | | | | | UNSUPPORTED | | | | | not in the beach registry |`);
++      continue;
++    }
++    const bearing = seawardBearing(id);
++    if (dry) {
++      const pts = candidatePoints(beach).map((p) => `${f(p.latitude)}, ${f(p.longitude)} (${p.selection === 'nearest-sea-cell' ? 'beach point' : `${p.offsetKm} km`})`);
++      rows.push(`| ${id} | ${f(beach.latitude)}, ${f(beach.longitude)} | ${bearing ?? 'none'}° | ${pts.join('<br>')} |`);
++      continue;
++    }
++    try {
++      const r = await fetchMarineConditions(beach);
++      const problem = gridProblem(beach, r.coordinates.latitude, r.coordinates.longitude);
++      const ageMin = Math.round((Date.now() - Date.parse(`${r.observedAt}Z`)) / 60000);
++      const status = ageMin > 180 ? 'STALE' : 'VALID';
++      const values = [r.waveHeightM, r.wavePeriodSeconds, r.waveDirectionDegrees, r.seaSurfaceTemperatureC].map((v) => (v === null ? 'null' : String(v))).join(' / ');
++      rows.push(
++        `| ${id} | ${f(beach.latitude)}, ${f(beach.longitude)} | ${f(r.requestPoint?.latitude)}, ${f(r.requestPoint?.longitude)} | ${f(r.coordinates.latitude)}, ${f(r.coordinates.longitude)} | ${f(r.gridDistanceKm, 1)} | ${r.gridSelection} | ${status} | ${values} | ${r.observedAt} | ${ageMin} min | ${problem ?? 'pass'} | ${(r.qualityNotes ?? []).join('; ') || '-'} |`,
++      );
++    } catch (error) {
++      const kind = error instanceof MarineCoverageError ? 'NO COVERAGE' : 'PROVIDER ERROR (transient)';
++      rows.push(`| ${id} | ${f(beach.latitude)}, ${f(beach.longitude)} | | | | | ${kind} | | | | | ${(error as Error).message.replace(/\|/g, '/')} |`);
++    }
++  }
++
++  console.log(`${header}\n${rows.join('\n')}`);
++  if (!dry) {
++    console.log(
++      '\nThe automatic grid check tests distance (limit 40 km) and coast side. It cannot tell you that the grid point is a good\nrepresentation of surf-zone conditions at the beach; confirm that on a map and with a local authority before operational use.',
++    );
++  }
++}
++
++void main();
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/server/marine/openMeteo.ts m/server/marine/openMeteo.ts
+--- a/server/marine/openMeteo.ts	2026-11-04 01:32:26.000000000 +0000
++++ b/server/marine/openMeteo.ts	2026-11-04 04:54:38.082581039 +0000
+@@ -1,169 +1,167 @@
++import { normalizeUtcTimestamp } from './service.js';
++import { MAX_GRID_DISTANCE_KM, candidatePoints, coordinateProblem, distanceKm, gridProblem, type Candidate } from './seaCells.js';
++import type { BeachCoordinates, MarineConditions } from '../types/marine.js';
+ 
+-import type {
+-  BeachCoordinates,
+-  MarineConditions,
+-} from '../types/marine.js';
+-
+-const MARINE_API_URL =
+-  'https://marine-api.open-meteo.com/v1/marine';
++export { MAX_GRID_DISTANCE_KM, distanceKm };
+ 
++const MARINE_API_URL = 'https://marine-api.open-meteo.com/v1/marine';
+ const REQUEST_TIMEOUT_MS = 10_000;
++/** A model time further ahead than this is treated as invalid rather than as a forecast. */
++const MAX_FUTURE_MS = 6 * 60 * 60 * 1000;
++
++/**
++ * Physical plausibility limits for the Indian region. A value outside its limit is dropped to null
++ * and noted, never clamped or replaced.
++ */
++const LIMITS = {
++  wave_height: { min: 0, max: 20 },
++  wave_period: { min: 0, max: 30 },
++  wave_direction: { min: 0, max: 360 },
++  wind_wave_height: { min: 0, max: 20 },
++  swell_wave_height: { min: 0, max: 20 },
++  swell_wave_period: { min: 0, max: 30 },
++  swell_wave_direction: { min: 0, max: 360 },
++  sea_surface_temperature: { min: 10, max: 40 },
++} as const;
++
++type Field = keyof typeof LIMITS;
+ 
+ interface MarineApiResponse {
+   latitude: number;
+   longitude: number;
+-  current?: {
+-    time?: string;
+-    wave_height?: number | null;
+-    wave_period?: number | null;
+-    wave_direction?: number | null;
+-    wind_wave_height?: number | null;
+-    swell_wave_height?: number | null;
+-    swell_wave_period?: number | null;
+-    swell_wave_direction?: number | null;
+-    sea_surface_temperature?: number | null;
+-  };
++  current?: { time?: string } & Partial<Record<Field, number | null>>;
+ }
+ 
+-/** Largest distance between a beach and the provider's sea grid point that is still accepted. */
+-export const MAX_GRID_DISTANCE_KM = 50;
++/** The provider cannot give a reliable forecast for this location. Not a transient failure. */
++export class MarineCoverageError extends Error {
++  constructor(message: string) {
++    super(message);
++    this.name = 'MarineCoverageError';
++  }
++}
+ 
+-export function distanceKm(
+-  lat1: number,
+-  lng1: number,
+-  lat2: number,
+-  lng2: number,
+-): number {
+-  const toRad = (degrees: number) => (degrees * Math.PI) / 180;
+-  const dLat = toRad(lat2 - lat1);
+-  const dLng = toRad(lng2 - lng1);
+-  const a =
+-    Math.sin(dLat / 2) ** 2 +
+-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+-  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+-}
+-
+-async function fetchMarineApi(
+-  url: URL,
+-): Promise<MarineApiResponse> {
+-  const controller = new AbortController();
+-  const timeout = setTimeout(
+-    () => controller.abort(),
+-    REQUEST_TIMEOUT_MS,
+-  );
++class HttpClientError extends Error {}
+ 
++async function fetchMarineApi(url: URL): Promise<MarineApiResponse> {
++  const controller = new AbortController();
++  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+   try {
+-    const response = await fetch(url, {
+-      signal: controller.signal,
+-      headers: { Accept: 'application/json' },
+-    });
+-
++    const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+     if (!response.ok) {
+-      throw new Error(
+-        `Open-Meteo returned HTTP ${response.status}`,
+-      );
++      const message = `Open-Meteo returned HTTP ${response.status}`;
++      // A 4xx means this request point was refused (for example no data there): try another point.
++      // 5xx, timeouts and network errors are transient and are not retried at other points.
++      if (response.status >= 400 && response.status < 500) throw new HttpClientError(message);
++      throw new Error(message);
+     }
+-
+     return (await response.json()) as MarineApiResponse;
+   } finally {
+     clearTimeout(timeout);
+   }
+ }
+ 
+-export async function fetchMarineConditions(
+-  beach: BeachCoordinates,
+-): Promise<MarineConditions> {
++function buildUrl(point: Candidate): URL {
+   const url = new URL(MARINE_API_URL);
+-
+-  url.searchParams.set('latitude', String(beach.latitude));
+-  url.searchParams.set('longitude', String(beach.longitude));
+-
+-  url.searchParams.set(
+-    'current',
+-    [
+-      'wave_height',
+-      'wave_period',
+-      'wave_direction',
+-      'wind_wave_height',
+-      'swell_wave_height',
+-      'swell_wave_period',
+-      'swell_wave_direction',
+-      'sea_surface_temperature',
+-    ].join(','),
+-  );
+-
++  url.searchParams.set('latitude', point.latitude.toFixed(5));
++  url.searchParams.set('longitude', point.longitude.toFixed(5));
++  url.searchParams.set('current', Object.keys(LIMITS).join(','));
+   url.searchParams.set('timezone', 'UTC');
+   url.searchParams.set('cell_selection', 'sea');
++  return url;
++}
+ 
+-  const response = await fetchMarineApi(url);
+-  const current = response.current;
+-
+-  if (!current?.time) {
+-    throw new Error(
+-      'Open-Meteo returned no current marine timestamp',
+-    );
++function checked(current: NonNullable<MarineApiResponse['current']>, field: Field, notes: string[]): number | null {
++  const value = current[field];
++  if (value === null || value === undefined) return null;
++  const { min, max } = LIMITS[field];
++  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
++    notes.push(`${field} returned an invalid value and was ignored`);
++    return null;
+   }
++  return value;
++}
+ 
+-  const fetchedAt = new Date().toISOString();
+-
+-  // The provider returns the nearest sea grid cell. If that cell is far from the beach, the forecast
+-  // would describe a different stretch of sea, so it is refused rather than shown for this beach.
+-  if (
+-    typeof response.latitude !== 'number' ||
+-    typeof response.longitude !== 'number' ||
+-    distanceKm(beach.latitude, beach.longitude, response.latitude, response.longitude) >
+-      MAX_GRID_DISTANCE_KM
+-  ) {
+-    throw new Error(
+-      'Open-Meteo returned a model grid point too far from the requested location',
+-    );
+-  }
++/** Validates one provider answer for one beach. Returns a record, or the reason it was refused. */
++function accept(
++  beach: BeachCoordinates,
++  point: Candidate,
++  response: MarineApiResponse,
++  nowMs: number,
++): { record: MarineConditions } | { reason: string } {
++  const current = response.current;
++  if (!current?.time) return { reason: 'Open-Meteo returned no current marine timestamp' };
+ 
+-  const numberOrNull = (
+-    value: number | null | undefined,
+-  ): number | null =>
+-    typeof value === 'number' && Number.isFinite(value)
+-      ? value
+-      : null;
+-
+-  const primaryValues = [
+-    current.wave_height,
+-    current.wave_period,
+-    current.sea_surface_temperature,
+-  ].map(numberOrNull);
+-
+-  // No usable measurement at all: report unavailable instead of an empty "available" record.
+-  if (primaryValues.every((value) => value === null)) {
+-    throw new Error(
+-      'Open-Meteo returned no usable marine values for this location',
+-    );
++  const modelTime = normalizeUtcTimestamp(current.time);
++  if (modelTime === null) return { reason: 'Open-Meteo returned an unreadable model timestamp' };
++  if (Date.parse(modelTime) - nowMs > MAX_FUTURE_MS) return { reason: 'Open-Meteo returned a model timestamp in the future' };
++
++  const problem = gridProblem(beach, response.latitude, response.longitude);
++  if (problem) return { reason: problem };
++
++  const notes: string[] = [];
++  const v = (field: Field) => checked(current, field, notes);
++  const waveHeight = v('wave_height');
++  const wavePeriod = v('wave_period');
++  const seaTemp = v('sea_surface_temperature');
++
++  // No usable primary measurement: unavailable, not an empty "available" record.
++  if (waveHeight === null && wavePeriod === null && seaTemp === null) {
++    return { reason: 'Open-Meteo returned no usable marine values for this location' };
+   }
+ 
+   return {
+-    beachId: beach.beachId,
+-    source: 'open-meteo-marine',
+-    status: 'available',
+-    coordinates: {
+-      latitude: response.latitude,
+-      longitude: response.longitude,
++    record: {
++      beachId: beach.beachId,
++      source: 'open-meteo-marine',
++      status: 'available',
++      coordinates: { latitude: response.latitude, longitude: response.longitude },
++      observedAt: current.time,
++      fetchedAt: new Date(nowMs).toISOString(),
++      waveHeightM: waveHeight,
++      wavePeriodSeconds: wavePeriod,
++      waveDirectionDegrees: v('wave_direction'),
++      windWaveHeightM: v('wind_wave_height'),
++      swellWaveHeightM: v('swell_wave_height'),
++      swellWavePeriodSeconds: v('swell_wave_period'),
++      swellWaveDirectionDegrees: v('swell_wave_direction'),
++      seaSurfaceTemperatureC: seaTemp,
++      provenance: 'modelled-forecast',
++      attribution: 'Open-Meteo Marine API',
++      requestPoint: { latitude: point.latitude, longitude: point.longitude },
++      gridSelection: point.selection,
++      gridDistanceKm: Math.round(distanceKm(beach.latitude, beach.longitude, response.latitude, response.longitude) * 10) / 10,
++      qualityNotes: notes,
+     },
+-    observedAt: current.time,
+-    fetchedAt,
+-    waveHeightM: numberOrNull(current.wave_height),
+-    wavePeriodSeconds: numberOrNull(current.wave_period),
+-    waveDirectionDegrees: numberOrNull(current.wave_direction),
+-    windWaveHeightM: numberOrNull(current.wind_wave_height),
+-    swellWaveHeightM: numberOrNull(current.swell_wave_height),
+-    swellWavePeriodSeconds: numberOrNull(
+-      current.swell_wave_period,
+-    ),
+-    swellWaveDirectionDegrees: numberOrNull(
+-      current.swell_wave_direction,
+-    ),
+-    seaSurfaceTemperatureC: numberOrNull(
+-      current.sea_surface_temperature,
+-    ),
+-    provenance: 'modelled-forecast',
+-    attribution: 'Open-Meteo Marine API',
+   };
+ }
++
++/**
++ * Requests modelled marine conditions for a beach, selecting the model grid point from its
++ * coordinates. Throws MarineCoverageError when no reliable grid point exists for the location, and
++ * a plain Error for transient provider failures (the caller may retry those later).
++ */
++export async function fetchMarineConditions(beach: BeachCoordinates, nowMs: number = Date.now()): Promise<MarineConditions> {
++  const bad = coordinateProblem(beach.latitude, beach.longitude);
++  if (bad) throw new MarineCoverageError(`Invalid beach location: ${bad}`);
++
++  const reasons: string[] = [];
++  for (const point of candidatePoints(beach)) {
++    const label = point.selection === 'nearest-sea-cell' ? 'nearest sea cell' : `offshore probe ${point.offsetKm} km`;
++    let response: MarineApiResponse;
++    try {
++      response = await fetchMarineApi(buildUrl(point));
++    } catch (error) {
++      if (error instanceof HttpClientError) {
++        reasons.push(`${label}: ${error.message}`);
++        continue;
++      }
++      throw error;
++    }
++
++    const result = accept(beach, point, response, nowMs);
++    if ('record' in result) return result.record;
++    reasons.push(`${label}: ${result.reason}`);
++  }
++
++  throw new MarineCoverageError(`No reliable model grid point for this beach. ${reasons.join('; ')}`);
++}
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/server/marine/seaCells.ts m/server/marine/seaCells.ts
+--- a/server/marine/seaCells.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/server/marine/seaCells.ts	2026-11-03 20:22:14.720032832 +0000
+@@ -0,0 +1,92 @@
++import {
++  angleDiffDeg,
++  bearingDeg,
++  destinationPoint,
++  distanceKm,
++  seawardBearing,
++} from '../../shared/geo/coast.js';
++import type { BeachCoordinates } from '../types/marine.js';
++
++/**
++ * Coordinate-driven selection and validation of the marine model grid point for a beach.
++ *
++ * A beach reference point is on land or on the shoreline, while a wave model only has values on
++ * sea cells, so the point sent to the provider and the grid point it answers with are not the same
++ * as the beach point. Method:
++ *   1. Ask for the beach point itself with cell_selection=sea. The provider snaps to the nearest
++ *      cell it treats as sea.
++ *   2. If that answer is unusable AND the beach has a known seaward bearing, probe points offshore
++ *      along that beach's own bearing (not a fixed direction for every beach).
++ *   3. Every answer is validated against the beach: grid distance, and which side of the coast it
++ *      lies on. Anything else is rejected, and no location is invented.
++ */
++
++/** Largest beach-to-grid distance accepted. Wave model cells are roughly 10 to 30 km wide. */
++export const MAX_GRID_DISTANCE_KM = 40;
++/** Offshore probe distances, used only when the beach has a seaward bearing. */
++export const OFFSHORE_PROBE_KM: readonly number[] = [10, 25];
++/** Closer than this, the bearing from beach to grid point is meaningless and is not checked. */
++const MIN_KM_FOR_SIDE_CHECK = 3;
++/** A grid point more than this far from the seaward bearing is treated as landward or alongshore. */
++const MAX_BEARING_OFFSET_DEG = 100;
++
++/** Rough bounds of the Indian coast and island groups. Outside this, coverage is not attempted. */
++const BOUNDS = { minLat: 5, maxLat: 25, minLng: 66, maxLng: 95 } as const;
++
++export interface Candidate {
++  latitude: number;
++  longitude: number;
++  selection: 'nearest-sea-cell' | 'offshore-probe';
++  offsetKm: number;
++}
++
++export function coordinateProblem(latitude: unknown, longitude: unknown): string | null {
++  if (typeof latitude !== 'number' || typeof longitude !== 'number' || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
++    return 'coordinates are not finite numbers';
++  }
++  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
++    return 'coordinates are outside the valid latitude and longitude range';
++  }
++  if (latitude < BOUNDS.minLat || latitude > BOUNDS.maxLat || longitude < BOUNDS.minLng || longitude > BOUNDS.maxLng) {
++    return 'coordinates are outside the Indian coastal region this service covers';
++  }
++  return null;
++}
++
++export function candidatePoints(beach: BeachCoordinates): Candidate[] {
++  const candidates: Candidate[] = [
++    { latitude: beach.latitude, longitude: beach.longitude, selection: 'nearest-sea-cell', offsetKm: 0 },
++  ];
++  const bearing = seawardBearing(beach.beachId);
++  if (bearing !== undefined) {
++    for (const km of OFFSHORE_PROBE_KM) {
++      const point = destinationPoint(beach.latitude, beach.longitude, bearing, km);
++      candidates.push({ ...point, selection: 'offshore-probe', offsetKm: km });
++    }
++  }
++  return candidates;
++}
++
++/** Returns why a model grid point is not acceptable for this beach, or null when it is. */
++export function gridProblem(beach: BeachCoordinates, gridLat: unknown, gridLng: unknown): string | null {
++  const problem = coordinateProblem(gridLat, gridLng);
++  if (problem) return `model grid point is invalid (${problem})`;
++
++  const lat = gridLat as number;
++  const lng = gridLng as number;
++  const km = distanceKm(beach.latitude, beach.longitude, lat, lng);
++  if (km > MAX_GRID_DISTANCE_KM) {
++    return `model grid point too far from the requested location (${km.toFixed(1)} km, limit ${MAX_GRID_DISTANCE_KM} km)`;
++  }
++
++  const seaward = seawardBearing(beach.beachId);
++  if (seaward !== undefined && km >= MIN_KM_FOR_SIDE_CHECK) {
++    const offset = angleDiffDeg(bearingDeg(beach.latitude, beach.longitude, lat, lng), seaward);
++    if (offset > MAX_BEARING_OFFSET_DEG) {
++      return `model grid point lies on the landward side of the beach (${offset.toFixed(0)}° from the seaward direction)`;
++    }
++  }
++  return null;
++}
++
++export { distanceKm };
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/server/marine/service.ts m/server/marine/service.ts
+--- a/server/marine/service.ts	2026-10-24 17:13:10.000000000 +0000
++++ b/server/marine/service.ts	2026-11-04 04:54:38.087127998 +0000
+@@ -2,6 +2,7 @@
+   BeachCoordinates,
+   MarineConditions,
+ } from '../types/marine.js';
++import { gridProblem } from './seaCells.js';
+ 
+ /**
+  * Marine conditions service.
+@@ -26,6 +27,12 @@
+ /** After a failed provider call, do not retry the provider for this long. */
+ export const FAILURE_BACKOFF_MS = 30 * 1000;
+ 
++/**
++ * After the provider cannot supply a reliable grid point for a beach (a coverage problem, not an
++ * outage), do not ask again for this long.
++ */
++export const COVERAGE_BACKOFF_MS = 30 * 60 * 1000;
++
+ export const MARINE_NOTICE =
+   'Modelled forecast values for the surrounding sea area. These are not direct sensor observations, ' +
+   'not a beach safety assessment, and do not detect rip currents or other hazards.';
+@@ -62,6 +69,14 @@
+     fetchedAgeSeconds: number;
+     /** Model grid point used by the provider. It can differ from the beach coordinates. */
+     gridPoint: { latitude: number; longitude: number };
++    /** Distance from the beach reference point to the grid point, km. Null for older records. */
++    gridDistanceKm: number | null;
++    /** How the grid point was chosen. Null for older records. */
++    gridSelection: 'nearest-sea-cell' | 'offshore-probe' | null;
++    /** Point actually sent to the provider. Null for older records. */
++    requestPoint: { latitude: number; longitude: number } | null;
++    /** Returned fields that failed validation and were dropped. */
++    qualityNotes: string[];
+     waveHeightM: number | null;
+     wavePeriodSeconds: number | null;
+     waveDirectionDegrees: number | null;
+@@ -79,7 +94,7 @@
+ }
+ 
+ export interface MarineApiError {
+-  error: 'unknown_beach' | 'missing_beach_id' | 'marine_data_unavailable';
++  error: 'unknown_beach' | 'missing_beach_id' | 'marine_data_unavailable' | 'marine_coverage_unavailable';
+   message: string;
+   beachId?: string;
+   retryable: boolean;
+@@ -171,6 +186,10 @@
+         latitude: record.coordinates.latitude,
+         longitude: record.coordinates.longitude,
+       },
++      gridDistanceKm: numberOrNull(record.gridDistanceKm),
++      gridSelection: record.gridSelection ?? null,
++      requestPoint: record.requestPoint ?? null,
++      qualityNotes: Array.isArray(record.qualityNotes) ? record.qualityNotes : [],
+       waveHeightM: numberOrNull(record.waveHeightM),
+       wavePeriodSeconds: numberOrNull(record.wavePeriodSeconds),
+       waveDirectionDegrees: numberOrNull(record.waveDirectionDegrees),
+@@ -187,9 +206,27 @@
+   };
+ }
+ 
++/**
++ * A stored record is served only if it demonstrably belongs to THIS beach: same id, known source,
++ * a readable model time and retrieval time, and a grid point that still passes validation against
++ * the beach's current coordinates. Anything else is ignored, so one beach's record can never be
++ * shown for another, even if the database holds a mislabelled or outdated document.
++ */
++export function isUsableRecord(record: MarineConditions | null, beach: BeachCoordinates): record is MarineConditions {
++  if (!record) return false;
++  if (record.beachId !== beach.beachId) return false;
++  if (record.source !== 'open-meteo-marine') return false;
++  if (normalizeUtcTimestamp(record.observedAt) === null) return false;
++  if (Number.isNaN(Date.parse(record.fetchedAt))) return false;
++  const grid = record.coordinates;
++  if (!grid) return false;
++  return gridProblem(beach, grid.latitude, grid.longitude) === null;
++}
++
+ export function createMarineService(deps: MarineDeps) {
+   const inFlight = new Map<string, Promise<MarineResult>>();
+   const lastFailureAt = new Map<string, number>();
++  const lastCoverageFailureAt = new Map<string, number>();
+ 
+   const log = (message: string, error?: unknown) => deps.log?.(message, error);
+ 
+@@ -207,6 +244,20 @@
+     };
+   }
+ 
++  function coverageUnavailable(beachId: string): MarineResult {
++    return {
++      ok: false,
++      httpStatus: 503,
++      body: {
++        error: 'marine_coverage_unavailable',
++        message:
++          'Marine forecast coverage is unavailable for this location. No reliable offshore model grid point could be established, so no forecast is shown and no other beach\u2019s forecast is used instead.',
++        beachId,
++        retryable: false,
++      },
++    };
++  }
++
+   async function resolve(beach: BeachCoordinates): Promise<MarineResult> {
+     const { beachId } = beach;
+ 
+@@ -220,8 +271,11 @@
+       log(`marine: could not read stored record for ${beachId}`, error);
+     }
+ 
++    if (stored && !isUsableRecord(stored, beach)) {
++      log(`marine: ignoring a stored record that does not match ${beachId}`);
++      stored = null;
++    }
+     const storedFetchedMs = stored ? Date.parse(stored.fetchedAt) : NaN;
+-    if (stored && Number.isNaN(storedFetchedMs)) stored = null;
+ 
+     // 1. Recent stored record: no upstream call.
+     if (stored && deps.now() - storedFetchedMs < CACHE_TTL_MS) {
+@@ -231,13 +285,17 @@
+ 
+     // 2. Try the provider unless it failed very recently.
+     const lastFailure = lastFailureAt.get(beachId);
++    const lastCoverage = lastCoverageFailureAt.get(beachId);
++    const coverageBackingOff = lastCoverage !== undefined && deps.now() - lastCoverage < COVERAGE_BACKOFF_MS;
+     const backingOff =
+-      lastFailure !== undefined && deps.now() - lastFailure < FAILURE_BACKOFF_MS;
++      coverageBackingOff || (lastFailure !== undefined && deps.now() - lastFailure < FAILURE_BACKOFF_MS);
++    let coverageProblem = coverageBackingOff;
+ 
+     if (!backingOff) {
+       try {
+         const fresh = await deps.fetchFresh(beach);
+         lastFailureAt.delete(beachId);
++        lastCoverageFailureAt.delete(beachId);
+ 
+         let persisted = true;
+         let warning: string | null = null;
+@@ -253,7 +311,12 @@
+         const body = toApiBody(fresh, deps.now(), 'refreshed', persisted, warning);
+         if (body) return { ok: true, httpStatus: 200, body };
+       } catch (error) {
+-        lastFailureAt.set(beachId, deps.now());
++        if (error instanceof Error && error.name === 'MarineCoverageError') {
++          coverageProblem = true;
++          lastCoverageFailureAt.set(beachId, deps.now());
++        } else {
++          lastFailureAt.set(beachId, deps.now());
++        }
+         log(`marine: provider fetch failed for ${beachId}`, error);
+       }
+     }
+@@ -267,7 +330,7 @@
+       if (body) return { ok: true, httpStatus: 200, body };
+     }
+ 
+-    return unavailable(beachId);
++    return coverageProblem ? coverageUnavailable(beachId) : unavailable(beachId);
+   }
+ 
+   async function getConditions(
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/server/risk/engine.ts m/server/risk/engine.ts
+--- a/server/risk/engine.ts	2026-10-24 18:41:22.000000000 +0000
++++ b/server/risk/engine.ts	2026-11-04 04:54:38.091410347 +0000
+@@ -1,18 +1,46 @@
++/**
++ * Prototype sea-state indicator. READ BEFORE CHANGING OR RELYING ON IT.
++ *
++ * WHAT IT IS: a rule-based summary of ONE modelled marine forecast for the sea area near a beach.
++ * It combines wave height, wave period, wave direction, swell and wind-wave information, and
++ * checks data freshness and completeness.
++ *
++ * WHAT IT IS NOT: a drowning-risk prediction, an official assessment, or a statement that a beach
++ * is safe. The thresholds below are ILLUSTRATIVE prototype settings. They have not been validated
++ * against incident data for any beach, and the same numbers are applied to every coast. The model
++ * cannot see rip currents, shorelines, tides at the beach, crowding, or local hazards.
++ *
++ * RULES (in order):
++ *  1. Confirmed official closure or critical hazard: RED, regardless of any forecast value.
++ *  2. Evidence not available, stale, too old or without a valid wave height: GRAY.
++ *  3. Base band from significant wave height: >= 2.5 m red, >= 1.2 m orange, otherwise "low".
++ *  4. Modifiers can only RAISE the band one step (never lower it): energetic long-period swell
++ *     (swell height >= 1.0 m and swell period >= 10 s) and wind-wave chop (wind-wave >= 1.2 m).
++ *  5. "Low" becomes GREEN only when the forecast is complete: valid wave height, wave period, wave
++ *     direction and at least one of swell or wind-wave height, all fresh, with no modifier fired.
++ *     A low wave height with missing fields is GRAY, never green.
++ *  6. Sea surface temperature and wave direction are reported as context only. They do not change
++ *     the level.
++ * GREEN therefore means "lower assessed sea-state risk in the model", not "safe".
++ */
+ 
+-export type PrototypeRiskLevel =
+-  | 'red'
+-  | 'orange'
+-  | 'yellow'
+-  | 'green'
+-  | 'gray';
++export type PrototypeRiskLevel = 'red' | 'orange' | 'green' | 'gray';
+ 
+ export type EvidenceStatus = 'available' | 'stale' | 'unavailable';
+ 
++export const METHODOLOGY_VERSION = 'sea-state-indicator-v2';
++
+ export interface RiskInput {
+   beachId: string;
+   evidenceStatus: EvidenceStatus;
+   waveHeightM: number | null;
+   modelAgeSeconds: number | null;
++  wavePeriodSeconds?: number | null;
++  waveDirectionDegrees?: number | null;
++  windWaveHeightM?: number | null;
++  swellWaveHeightM?: number | null;
++  swellWavePeriodSeconds?: number | null;
++  seaSurfaceTemperatureC?: number | null;
+   criticalHazardConfirmed?: boolean;
+   officialClosureConfirmed?: boolean;
+ }
+@@ -24,6 +52,7 @@
+   assessmentStatus: 'provisional' | 'insufficient-evidence' | 'override';
+   reasons: string[];
+   provenance: 'live-model' | 'unavailable' | 'authority-entered';
++  methodology: string;
+   disclaimer: string;
+ }
+ 
+@@ -33,116 +62,128 @@
+ 
+ const MAX_MODEL_AGE_SECONDS = 3 * 60 * 60;
+ 
+-function isValidNumber(value: number | null): value is number {
+-  return value !== null && Number.isFinite(value);
++function isValidNumber(value: number | null | undefined): value is number {
++  return typeof value === 'number' && Number.isFinite(value);
+ }
+ 
+-export function assessBeachRisk(input: RiskInput): RiskAssessment {
+-  const reasons: string[] = [];
++function insufficient(beachId: string, reasons: string[]): RiskAssessment {
++  return {
++    beachId,
++    level: 'gray',
++    score: null,
++    assessmentStatus: 'insufficient-evidence',
++    reasons,
++    provenance: 'unavailable',
++    methodology: METHODOLOGY_VERSION,
++    disclaimer: DISCLAIMER,
++  };
++}
+ 
+-  // Confirmed critical conditions take precedence over a numerical score.
+-  if (input.officialClosureConfirmed) {
+-    return {
+-      beachId: input.beachId,
+-      level: 'red',
+-      score: null,
+-      assessmentStatus: 'override',
+-      reasons: ['An official beach closure has been confirmed.'],
+-      provenance: 'authority-entered',
+-      disclaimer: DISCLAIMER,
+-    };
+-  }
++function override(beachId: string, reason: string): RiskAssessment {
++  return {
++    beachId,
++    level: 'red',
++    score: null,
++    assessmentStatus: 'override',
++    reasons: [reason],
++    provenance: 'authority-entered',
++    methodology: METHODOLOGY_VERSION,
++    disclaimer: DISCLAIMER,
++  };
++}
++
++type Band = 0 | 1 | 2; // low, orange, red
+ 
++export function assessBeachRisk(input: RiskInput): RiskAssessment {
++  // 1. Confirmed critical conditions take precedence over any forecast.
++  if (input.officialClosureConfirmed) return override(input.beachId, 'An official beach closure has been confirmed.');
+   if (input.criticalHazardConfirmed) {
+-    return {
+-      beachId: input.beachId,
+-      level: 'red',
+-      score: null,
+-      assessmentStatus: 'override',
+-      reasons: ['A critical hazard has been confirmed by an authorized source.'],
+-      provenance: 'authority-entered',
+-      disclaimer: DISCLAIMER,
+-    };
++    return override(input.beachId, 'A critical hazard has been confirmed by an authorized source.');
+   }
+ 
+-  // Never convert missing, stale or invalid evidence into a green status.
++  // 2. Never convert missing, stale or invalid evidence into a green status.
+   if (input.evidenceStatus !== 'available') {
+-    return {
+-      beachId: input.beachId,
+-      level: 'gray',
+-      score: null,
+-      assessmentStatus: 'insufficient-evidence',
+-      reasons: [
+-        input.evidenceStatus === 'stale'
+-          ? 'Marine forecast evidence is stale.'
+-          : 'Marine forecast evidence is unavailable.',
+-      ],
+-      provenance: 'unavailable',
+-      disclaimer: DISCLAIMER,
+-    };
++    return insufficient(input.beachId, [
++      input.evidenceStatus === 'stale' ? 'Marine forecast evidence is stale.' : 'Marine forecast evidence is unavailable.',
++    ]);
+   }
+-
+-  if (
+-    !isValidNumber(input.modelAgeSeconds) ||
+-    input.modelAgeSeconds < 0 ||
+-    input.modelAgeSeconds > MAX_MODEL_AGE_SECONDS
+-  ) {
+-    return {
+-      beachId: input.beachId,
+-      level: 'gray',
+-      score: null,
+-      assessmentStatus: 'insufficient-evidence',
+-      reasons: ['Forecast age is missing, invalid or outside the freshness limit.'],
+-      provenance: 'unavailable',
+-      disclaimer: DISCLAIMER,
+-    };
++  if (!isValidNumber(input.modelAgeSeconds) || input.modelAgeSeconds < 0 || input.modelAgeSeconds > MAX_MODEL_AGE_SECONDS) {
++    return insufficient(input.beachId, ['Forecast age is missing, invalid or outside the freshness limit.']);
+   }
+-
+   if (!isValidNumber(input.waveHeightM) || input.waveHeightM < 0) {
+-    return {
+-      beachId: input.beachId,
+-      level: 'gray',
+-      score: null,
+-      assessmentStatus: 'insufficient-evidence',
+-      reasons: ['A valid wave-height value is unavailable.'],
+-      provenance: 'unavailable',
+-      disclaimer: DISCLAIMER,
+-    };
+-  }
+-
+-  // These are illustrative prototype thresholds, NOT official safety standards.
+-  let level: PrototypeRiskLevel;
+-  let score: number;
+-
+-  if (input.waveHeightM >= 2.5) {
+-    level = 'red';
+-    score = 90;
+-    reasons.push('Illustrative rule: wave height is at least 2.5 m.');
+-  } else if (input.waveHeightM >= 1.8) {
+-    level = 'orange';
+-    score = 70;
+-    reasons.push('Illustrative rule: wave height is at least 1.8 m.');
+-  } else if (input.waveHeightM >= 1.2) {
+-    level = 'yellow';
+-    score = 45;
+-    reasons.push('Illustrative rule: wave height is at least 1.2 m.');
++    return insufficient(input.beachId, ['A valid wave-height value is unavailable.']);
++  }
++
++  const reasons: string[] = [];
++  const height = input.waveHeightM;
++
++  // 3. Base band. Illustrative thresholds, not validated safety standards.
++  let band: Band = 0;
++  if (height >= 2.5) {
++    band = 2;
++    reasons.push('Illustrative rule: significant wave height is at least 2.5 m.');
++  } else if (height >= 1.2) {
++    band = 1;
++    reasons.push('Illustrative rule: significant wave height is at least 1.2 m.');
+   } else {
+-    level = 'green';
+-    score = 15;
+-    reasons.push('Wave height is below the prototype thresholds.');
++    reasons.push(`Significant wave height is ${height.toFixed(1)} m, below the illustrative 1.2 m threshold.`);
+   }
+ 
+-  reasons.push(
+-    'This result uses modelled wave height only; other hazards may be present.',
+-  );
++  // 4. Modifiers raise, never lower.
++  let raised = false;
++  if (
++    isValidNumber(input.swellWaveHeightM) &&
++    isValidNumber(input.swellWavePeriodSeconds) &&
++    input.swellWaveHeightM >= 1.0 &&
++    input.swellWavePeriodSeconds >= 10
++  ) {
++    raised = true;
++    reasons.push(
++      `Energetic long-period swell is forecast (${input.swellWaveHeightM.toFixed(1)} m at ${input.swellWavePeriodSeconds.toFixed(0)} s), which raises the level one step.`,
++    );
++  }
++  if (isValidNumber(input.windWaveHeightM) && input.windWaveHeightM >= 1.2) {
++    raised = true;
++    reasons.push(`Wind-wave chop of ${input.windWaveHeightM.toFixed(1)} m is forecast, which raises the level one step.`);
++  }
++  if (raised && band < 2) band = (band + 1) as Band;
++
++  // 6. Context only.
++  if (isValidNumber(input.wavePeriodSeconds)) reasons.push(`Wave period ${input.wavePeriodSeconds.toFixed(1)} s (context).`);
++  if (isValidNumber(input.seaSurfaceTemperatureC)) {
++    reasons.push(`Sea surface temperature ${input.seaSurfaceTemperatureC.toFixed(1)} °C (context, does not change the level).`);
++  }
++
++  if (band === 2) return provisional(input.beachId, 'red', 90, reasons);
++  if (band === 1) return provisional(input.beachId, 'orange', 60, reasons);
++
++  // 5. Low becomes green only when the forecast is complete.
++  const missing: string[] = [];
++  if (!isValidNumber(input.wavePeriodSeconds)) missing.push('wave period');
++  if (!isValidNumber(input.waveDirectionDegrees)) missing.push('wave direction');
++  if (!isValidNumber(input.swellWaveHeightM) && !isValidNumber(input.windWaveHeightM)) {
++    missing.push('swell or wind-wave height');
++  }
++  if (missing.length > 0) {
++    return insufficient(input.beachId, [
++      ...reasons,
++      `The forecast is incomplete (missing ${missing.join(', ')}), so a lower-risk classification is not made. This is not an indication of safety.`,
++    ]);
++  }
+ 
++  reasons.push('Lower assessed sea-state risk in the model. This is not a statement that the beach is safe.');
++  return provisional(input.beachId, 'green', 20, reasons);
++}
++
++function provisional(beachId: string, level: PrototypeRiskLevel, score: number, reasons: string[]): RiskAssessment {
+   return {
+-    beachId: input.beachId,
++    beachId,
+     level,
+     score,
+     assessmentStatus: 'provisional',
+-    reasons,
++    reasons: [...reasons, 'This result uses modelled sea state only; other hazards may be present.'],
+     provenance: 'live-model',
++    methodology: METHODOLOGY_VERSION,
+     disclaimer: DISCLAIMER,
+   };
+ }
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/server/services/marineStorage.ts m/server/services/marineStorage.ts
+--- a/server/services/marineStorage.ts	2026-10-23 22:26:22.000000000 +0000
++++ b/server/services/marineStorage.ts	2026-11-04 04:54:38.095619280 +0000
+@@ -10,12 +10,22 @@
+   storedAt: Date;
+ }
+ 
++let indexReady: Promise<unknown> | undefined;
++
+ async function getCollection(): Promise<
+   Collection<StoredMarineConditions>
+ > {
+   const db = await getDb();
++  const collection = db.collection<StoredMarineConditions>(COLLECTION_NAME);
++
++  // Records are always read per beach and source, newest first. Best effort: a failure here must
++  // not stop forecasts from being served.
++  indexReady ??= collection
++    .createIndex({ beachId: 1, source: 1, fetchedAt: -1 })
++    .catch(() => undefined);
++  await indexReady;
+ 
+-  return db.collection<StoredMarineConditions>(COLLECTION_NAME);
++  return collection;
+ }
+ 
+ export async function storeMarineConditions(
+@@ -34,8 +44,9 @@
+ ): Promise<StoredMarineConditions | null> {
+   const collection = await getCollection();
+ 
++  // Filtering by beach id AND source keeps every beach's records apart.
+   return collection.findOne(
+-    { beachId },
++    { beachId, source: 'open-meteo-marine' },
+     {
+       sort: { fetchedAt: -1 },
+     },
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/server/types/marine.ts m/server/types/marine.ts
+--- a/server/types/marine.ts	2026-10-23 17:43:18.000000000 +0000
++++ b/server/types/marine.ts	2026-11-04 04:54:38.099782475 +0000
+@@ -29,6 +29,18 @@
+ 
+   provenance: 'modelled-forecast';
+   attribution: string;
++
++  /**
++   * Grid-selection metadata. Optional because records stored before coordinate-driven selection
++   * do not have it; such records are still validated against the beach before they are served.
++   */
++  /** The point sent to the provider. It can differ from the beach point (offshore probe). */
++  requestPoint?: { latitude: number; longitude: number };
++  gridSelection?: 'nearest-sea-cell' | 'offshore-probe';
++  /** Distance from the beach reference point to the model grid point, in km. */
++  gridDistanceKm?: number;
++  /** Fields the provider returned that failed validation and were dropped (never invented). */
++  qualityNotes?: string[];
+ }
+ 
+ export interface MarineProviderError {
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/shared/geo/coast.ts m/shared/geo/coast.ts
+--- a/shared/geo/coast.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/shared/geo/coast.ts	2026-11-03 20:21:43.719606238 +0000
+@@ -0,0 +1,139 @@
++import { BEACHES } from './beaches.js';
++
++/**
++ * Coast geometry helpers shared by the marine grid-point selection (server) and the demonstration
++ * zones (map). Pure functions, no I/O.
++ *
++ * SEAWARD BEARING: the compass direction (degrees clockwise from north) that points from the beach
++ * out to open water. It is a coarse, per-beach estimate of how the local coast faces, written by
++ * hand from general knowledge of the coastline, NOT surveyed or derived from coastline data. It is
++ * used only to (a) place offshore probe points, (b) reject a model grid point that lies on the
++ * landward side, and (c) orient illustrative demonstration rectangles. Verify against a coastline
++ * dataset before any operational use. A beach without an entry gets no offshore probes and no
++ * demonstration zones: nothing is guessed.
++ */
++export const SEAWARD_BEARING_DEG: Readonly<Record<string, number>> = {
++  // Andhra Pradesh (east coast, faces east)
++  rushikonda: 75,
++  'rk-beach': 95,
++  yarada: 100,
++  suryalanka: 105,
++  // Tamil Nadu
++  'marina-chennai': 90,
++  'elliots-chennai': 90,
++  mahabalipuram: 95,
++  covelong: 95,
++  kanyakumari: 170,
++  // Kerala (west coast, faces west-south-west)
++  'kovalam-kerala': 240,
++  varkala: 260,
++  cherai: 265,
++  alappuzha: 260,
++  bekal: 265,
++  // Goa
++  baga: 270,
++  calangute: 270,
++  anjuna: 270,
++  palolem: 255,
++  colva: 260,
++  // Maharashtra
++  juhu: 260,
++  'girgaon-chowpatty': 260,
++  alibaug: 260,
++  ganpatipule: 265,
++  tarkarli: 265,
++  // Karnataka
++  gokarna: 270,
++  'om-beach': 250,
++  murudeshwar: 270,
++  panambur: 265,
++  // Odisha
++  puri: 155,
++  chandrabhaga: 120,
++  gopalpur: 125,
++  // West Bengal (northern Bay of Bengal, faces south)
++  digha: 165,
++  bakkhali: 175,
++  // Gujarat
++  mandvi: 200,
++  somnath: 200,
++  dwarka: 270,
++  // Union Territories
++  radhanagar: 270,
++  'corbyns-cove': 110,
++  'puducherry-promenade': 95,
++  kadmat: 270,
++};
++
++export function seawardBearing(beachId: string): number | undefined {
++  return Object.prototype.hasOwnProperty.call(SEAWARD_BEARING_DEG, beachId) ? SEAWARD_BEARING_DEG[beachId] : undefined;
++}
++
++const EARTH_RADIUS_KM = 6371;
++const toRad = (degrees: number) => (degrees * Math.PI) / 180;
++const toDeg = (radians: number) => (radians * 180) / Math.PI;
++
++export function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
++  const dLat = toRad(lat2 - lat1);
++  const dLng = toRad(lng2 - lng1);
++  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
++  return EARTH_RADIUS_KM * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
++}
++
++/** Initial compass bearing from point 1 to point 2, 0 to 360. */
++export function bearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): number {
++  const dLng = toRad(lng2 - lng1);
++  const y = Math.sin(dLng) * Math.cos(toRad(lat2));
++  const x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) - Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLng);
++  return (toDeg(Math.atan2(y, x)) + 360) % 360;
++}
++
++/** Smallest absolute difference between two compass bearings, 0 to 180. */
++export function angleDiffDeg(a: number, b: number): number {
++  const d = Math.abs((((a - b) % 360) + 540) % 360 - 180);
++  return d;
++}
++
++export function destinationPoint(lat: number, lng: number, bearing: number, km: number): { latitude: number; longitude: number } {
++  const delta = km / EARTH_RADIUS_KM;
++  const theta = toRad(bearing);
++  const phi1 = toRad(lat);
++  const lambda1 = toRad(lng);
++  const phi2 = Math.asin(Math.sin(phi1) * Math.cos(delta) + Math.cos(phi1) * Math.sin(delta) * Math.cos(theta));
++  const lambda2 =
++    lambda1 + Math.atan2(Math.sin(theta) * Math.sin(delta) * Math.cos(phi1), Math.cos(delta) - Math.sin(phi1) * Math.sin(phi2));
++  return { latitude: toDeg(phi2), longitude: ((toDeg(lambda2) + 540) % 360) - 180 };
++}
++
++/**
++ * A closed GeoJSON ring (lng, lat) for a rectangle centred `seawardKm` out from the beach point.
++ * `alongKm` shifts the centre along the shore, `halfAlongKm` and `halfAcrossKm` are the half-sizes
++ * parallel and perpendicular to the shore.
++ */
++export function shoreRectangle(
++  lat: number,
++  lng: number,
++  bearing: number,
++  opts: { alongKm: number; seawardKm: number; halfAlongKm: number; halfAcrossKm: number },
++): [number, number][][] {
++  const shore = (bearing + 90) % 360;
++  const along = destinationPoint(lat, lng, shore, opts.alongKm);
++  const centre = destinationPoint(along.latitude, along.longitude, bearing, opts.seawardKm);
++  const corner = (a: number, c: number) => {
++    const p = destinationPoint(centre.latitude, centre.longitude, shore, a);
++    const q = destinationPoint(p.latitude, p.longitude, bearing, c);
++    return [q.longitude, q.latitude] as [number, number];
++  };
++  const ring = [
++    corner(-opts.halfAlongKm, -opts.halfAcrossKm),
++    corner(opts.halfAlongKm, -opts.halfAcrossKm),
++    corner(opts.halfAlongKm, opts.halfAcrossKm),
++    corner(-opts.halfAlongKm, opts.halfAcrossKm),
++  ];
++  return [[...ring, ring[0]]];
++}
++
++/** Every registered beach with its seaward bearing, for coverage checks and tests. */
++export function beachesMissingBearing(): string[] {
++  return BEACHES.filter((beach) => seawardBearing(beach.id) === undefined).map((beach) => beach.id);
++}
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/shared/geo/zones.ts m/shared/geo/zones.ts
+--- a/shared/geo/zones.ts	2026-11-04 01:32:26.000000000 +0000
++++ b/shared/geo/zones.ts	2026-11-04 04:54:38.104011648 +0000
+@@ -1,21 +1,28 @@
+-import { getBeach } from './beaches.js';
++import { BEACHES, getBeach } from './beaches.js';
++import { seawardBearing, shoreRectangle } from './coast.js';
+ 
+ /**
+  * Shared beach-zone model. One record shape feeds both the visitor map and the authority map, so
+  * boundaries and classifications are never duplicated in separate components.
+  *
++ * FOUR KINDS OF ZONE, never mixed in one assessment:
++ *   verified / authority : records supplied by an authority (none exist yet)
++ *   live-model           : one beach-area indicator computed from a real marine forecast
++ *   simulated            : illustrative demonstration overlays, shown only in demonstration mode
++ *   (no zone)            : unknown, drawn gray or not drawn at all
++ *
+  * SAFETY RULES, enforced by `displayLevel` and covered by tests:
+  * - Unknown or unassessed stays gray. Missing data is never converted into a safer colour.
+- * - Green (`low`) is shown only for a verified or authority classification that states a reason and
+- *   an update time. A low reading alone, a simulated record, or a record without those details is
+- *   shown gray instead.
+- * - Simulated zones are always labelled simulated and are never presented as live information.
++ * - Green (`low`) on a non-simulated zone needs a stated reason and an update time; without them it
++ *   is shown gray. A low wave reading alone never produces green here.
++ * - Simulated zones, including simulated green ones, are always labelled SIMULATED and are never
++ *   presented as live information.
+  * - Zone geometry that fails validation is dropped, not repaired or guessed.
+  */
+ 
+ export type ZoneClassification = 'low' | 'moderate' | 'high' | 'unknown';
+-export type ZoneSource = 'verified' | 'authority' | 'simulated';
+-export type ZoneLevel = 'green' | 'yellow' | 'red' | 'gray';
++export type ZoneSource = 'verified' | 'authority' | 'live-model' | 'simulated';
++export type ZoneLevel = 'green' | 'orange' | 'red' | 'gray';
+ 
+ type Position = [number, number]; // [longitude, latitude] as in GeoJSON
+ export interface ZonePolygon {
+@@ -45,16 +52,16 @@
+ }
+ 
+ export const ZONE_LEVEL_LABEL: Record<ZoneLevel, string> = {
+-  green: 'Lower-risk zone',
+-  yellow: 'Caution zone',
++  green: 'Lower assessed risk',
++  orange: 'Caution zone',
+   red: 'High-risk zone',
+   gray: 'Unknown / unassessed',
+ };
+ 
+ export const ZONE_LEVEL_MEANING: Record<ZoneLevel, string> = {
+   green:
+-    'A verified or authority classification of lower risk, with a stated reason and update time. Never inferred from calm waves alone.',
+-  yellow: 'A supported caution classification. The reason is shown on the zone.',
++    'Lower assessed risk with a stated reason and update time. Not a statement that the area is safe, and never inferred from calm waves alone.',
++  orange: 'Caution: moderate assessed risk. The reason is shown on the zone.',
+   red: 'A verified hazard, authority advisory or clearly labelled demonstration data indicates high risk.',
+   gray: 'Unknown, unavailable or unassessed. This is not an indication of safety.',
+ };
+@@ -62,7 +69,7 @@
+ /** Map fill colours. Meaning is also given by the label and legend, never by colour alone. */
+ export const ZONE_LEVEL_COLOR: Record<ZoneLevel, string> = {
+   green: '#059669',
+-  yellow: '#ca8a04',
++  orange: '#ea7b12',
+   red: '#dc2626',
+   gray: '#64748b',
+ };
+@@ -127,10 +134,10 @@
+     case 'high':
+       return { level: 'red' };
+     case 'moderate':
+-      return { level: 'yellow' };
++      return { level: 'orange' };
+     case 'low': {
+       if (zone.source === 'simulated') {
+-        return { level: 'gray', note: 'A simulated sample is never shown as lower risk.' };
++        return { level: 'green', note: 'SIMULATED sample. It is not a real assessment and says nothing about actual safety.' };
+       }
+       if (!zone.reason || zone.reason.trim() === '' || !validDate(zone.updatedAt)) {
+         return {
+@@ -148,6 +155,7 @@
+ export const SOURCE_LABEL: Record<ZoneSource, string> = {
+   verified: 'Verified record',
+   authority: 'Authority-entered',
++  'live-model': 'Live model indicator',
+   simulated: 'SIMULATED demonstration',
+ };
+ 
+@@ -161,92 +169,102 @@
+  */
+ export const VERIFIED_ZONES: readonly BeachZone[] = [];
+ 
+-/** An illustrative rectangle around an offset from a beach reference point. Not a real boundary. */
+-function illustrativeBox(beachId: string, dLat: number, dLng: number): ZonePolygon {
++const SIM_NOTE = 'Illustrative demonstration overlay. It is not a surveyed boundary or an assessment.';
++
++type SimPlan = { classification: ZoneClassification; label: string; reason: string };
++
++/** The four demonstration classifications. Order is rotated per beach so maps do not look cloned. */
++const SIM_PLANS: readonly SimPlan[] = [
++  { classification: 'low', label: 'Sample Zone (lower assessed risk)', reason: 'Illustrative sample: lower-risk zone demo.' },
++  { classification: 'moderate', label: 'Sample Zone (caution)', reason: 'Illustrative sample: moderate wave activity demo.' },
++  { classification: 'high', label: 'Sample Zone (high risk)', reason: 'Illustrative sample: rip current indicator demo.' },
++  { classification: 'unknown', label: 'Sample Zone (unassessed)', reason: 'Illustrative sample: unassessed zone demo. Evidence unknown.' },
++];
++
++function hashId(id: string): number {
++  let h = 0;
++  for (let i = 0; i < id.length; i += 1) h = (h * 31 + id.charCodeAt(i)) >>> 0;
++  return h;
++}
++
++/**
++ * Four illustrative rectangles laid out along the shore of one beach, oriented with the beach's
++ * seaward bearing. A beach without a known bearing gets none: nothing is positioned by guesswork.
++ * No boundary here is surveyed.
++ */
++export function buildSimulatedZones(beachId: string): BeachZone[] {
+   const beach = getBeach(beachId);
+-  if (!beach) throw new Error(`Unknown beach for demonstration zone: ${beachId}`);
+-  const lat = beach.lat + dLat;
+-  const lng = beach.lng + dLng;
+-  const h = 0.0016;
+-  const w = 0.0016;
+-  return {
+-    type: 'Polygon',
+-    coordinates: [
+-      [
+-        [lng - w, lat - h],
+-        [lng + w, lat - h],
+-        [lng + w, lat + h],
+-        [lng - w, lat + h],
+-        [lng - w, lat - h],
+-      ],
+-    ],
+-  };
++  const bearing = seawardBearing(beachId);
++  if (!beach || bearing === undefined) return [];
++  const rotation = hashId(beachId) % SIM_PLANS.length;
++  const slots = [-0.42, -0.14, 0.14, 0.42]; // km along the shore
++  return slots.map((alongKm, index) => {
++    const plan = SIM_PLANS[(index + rotation) % SIM_PLANS.length];
++    return {
++      id: `sim-zone-${beachId}-${index + 1}`,
++      beachId,
++      name: `${plan.label} ${String.fromCharCode(65 + index)}`,
++      geometry: {
++        type: 'Polygon' as const,
++        coordinates: shoreRectangle(beach.lat, beach.lng, bearing, {
++          alongKm,
++          seawardKm: 0.12,
++          halfAlongKm: 0.125,
++          halfAcrossKm: 0.2,
++        }),
++      },
++      classification: plan.classification,
++      source: 'simulated' as const,
++      reason: plan.reason,
++      advisory: SIM_NOTE,
++      active: true,
++    };
++  });
+ }
+ 
+-const SIM_NOTE = 'Illustrative demonstration overlay. It is not a surveyed boundary or an assessment.';
++/**
++ * SIMULATED demonstration zones for every registered beach, shown only when demonstration mode is
++ * switched on. They show green, orange, red and gray together so the map can be demonstrated, and
++ * they say nothing about real conditions.
++ */
++export const SIMULATED_ZONES: readonly BeachZone[] = BEACHES.flatMap((beach) => buildSimulatedZones(beach.id));
++
++export interface LiveIndicatorInput {
++  level: 'red' | 'orange' | 'green' | 'gray';
++  reasons: readonly string[];
++  /** ISO time the underlying forecast is valid for. */
++  modelTime: string | null;
++}
+ 
+ /**
+- * SIMULATED demonstration zones, shown only when demonstration mode is switched on. They exist for
+- * the two original monitoring stations only; no demonstration zones are made up for other beaches.
+- * No simulated zone is ever classified `low`.
++ * One beach-area indicator zone computed from a real marine forecast. It covers the whole beach
++ * area, NOT a surveyed sub-zone, and says so. Returns null when the beach has no known bearing, so
++ * nothing is placed by guesswork. A gray (insufficient evidence) input stays gray.
+  */
+-export const SIMULATED_ZONES: readonly BeachZone[] = [
+-  {
+-    id: 'sim-zone-rushikonda-1',
+-    beachId: 'rushikonda',
+-    name: 'Sample Zone 1 (North Rocks)',
+-    geometry: illustrativeBox('rushikonda', 0.0022, 0.0028),
+-    classification: 'high',
+-    source: 'simulated',
+-    reason: 'Illustrative sample: rip current indicator demo.',
+-    advisory: SIM_NOTE,
+-    active: true,
+-  },
+-  {
+-    id: 'sim-zone-rushikonda-2',
+-    beachId: 'rushikonda',
+-    name: 'Sample Zone 2 (Central Bathing)',
+-    geometry: illustrativeBox('rushikonda', -0.0015, 0.0018),
+-    classification: 'moderate',
+-    source: 'simulated',
+-    reason: 'Illustrative sample: moderate wave activity demo.',
+-    advisory: SIM_NOTE,
+-    active: true,
+-  },
+-  {
+-    id: 'sim-zone-rushikonda-3',
+-    beachId: 'rushikonda',
+-    name: 'Sample Zone 3 (South Inlet)',
+-    geometry: illustrativeBox('rushikonda', -0.0042, 0.001),
+-    classification: 'unknown',
+-    source: 'simulated',
+-    reason: 'Illustrative sample: unassessed zone demo. Evidence unknown.',
+-    advisory: SIM_NOTE,
+-    active: true,
+-  },
+-  {
+-    id: 'sim-zone-rk-1',
+-    beachId: 'rk-beach',
+-    name: 'Sample Zone 1 (Submarine Museum Sector)',
+-    geometry: illustrativeBox('rk-beach', 0.0025, 0.0022),
+-    classification: 'moderate',
+-    source: 'simulated',
+-    reason: 'Illustrative sample: shoreline swell demo.',
+-    advisory: SIM_NOTE,
+-    active: true,
+-  },
+-  {
+-    id: 'sim-zone-rk-2',
+-    beachId: 'rk-beach',
+-    name: 'Sample Zone 2 (Aquarium Frontage)',
+-    geometry: illustrativeBox('rk-beach', -0.003, 0.0019),
+-    classification: 'unknown',
+-    source: 'simulated',
+-    reason: 'Illustrative sample: unassessed zone demo. Evidence unknown.',
+-    advisory: SIM_NOTE,
++export function buildLiveIndicatorZone(beachId: string, input: LiveIndicatorInput): BeachZone | null {
++  const beach = getBeach(beachId);
++  const bearing = seawardBearing(beachId);
++  if (!beach || bearing === undefined) return null;
++  const classification: ZoneClassification =
++    input.level === 'red' ? 'high' : input.level === 'orange' ? 'moderate' : input.level === 'green' ? 'low' : 'unknown';
++  return {
++    id: `live-model-${beachId}`,
++    beachId,
++    name: 'Beach-area sea-state indicator',
++    geometry: {
++      type: 'Polygon',
++      coordinates: shoreRectangle(beach.lat, beach.lng, bearing, { alongKm: 0, seawardKm: 0.3, halfAlongKm: 0.9, halfAcrossKm: 0.45 }),
++    },
++    classification,
++    source: 'live-model',
++    reason: input.reasons.join(' '),
++    advisory:
++      'Computed from a modelled marine forecast for the surrounding sea area. It covers the whole beach area, is not a surveyed zone, cannot see rip currents or local hazards, and is not a safety assessment.',
++    sourceName: 'Open-Meteo Marine (modelled forecast)',
++    updatedAt: input.modelTime ?? undefined,
+     active: true,
+-  },
+-];
++  };
++}
+ 
+ export interface ZoneQuery {
+   /** Include simulated demonstration zones. Off unless demonstration mode is explicitly on. */
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/features/map/BeachMap.tsx m/src/features/map/BeachMap.tsx
+--- a/src/features/map/BeachMap.tsx	2026-11-04 01:32:26.000000000 +0000
++++ b/src/features/map/BeachMap.tsx	2026-11-04 04:54:38.109438934 +0000
+@@ -291,7 +291,7 @@
+           </span>
+           <span className="ds-layer">
+             <span className="ds-layer__k">Safety zones</span>
+-            {hasSimulated ? <DataBadge provenance="simulated" /> : <span>{zones.length > 0 ? `${zones.length} verified` : 'No verified data'}</span>}
++            {hasSimulated ? <DataBadge provenance="simulated" /> : <span>{zones.length === 0 ? 'No verified data' : zones.every((zone) => zone.source === 'live-model') ? 'Live model indicator' : `${zones.length} verified`}</span>}
+           </span>
+           <span className="ds-layer">
+             <span className="ds-layer__k">Incidents</span>
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/features/map/BeachZoneMap.tsx m/src/features/map/BeachZoneMap.tsx
+--- a/src/features/map/BeachZoneMap.tsx	2026-11-04 01:32:26.000000000 +0000
++++ b/src/features/map/BeachZoneMap.tsx	2026-11-04 04:54:38.113708094 +0000
+@@ -1,14 +1,23 @@
+ import { useMemo, useState } from 'react';
+ import type { Beach } from '../../../shared/geo/beaches';
+-import { NO_ZONE_DATA_MESSAGE, getZonesForBeach } from '../../../shared/geo/zones';
++import { NO_ZONE_DATA_MESSAGE, buildLiveIndicatorZone, getZonesForBeach, type BeachZone } from '../../../shared/geo/zones';
+ import { SIMULATED_INCIDENTS } from '../../data/demo';
++import type { RiskResponse } from '../../tourist/types';
++import { useResource } from '../../tourist/useResource';
+ import type { MapStatus } from '../../types/monitoring';
+ import { BeachMap } from './BeachMap';
+ import { ZoneDetail, ZoneLegend, ZoneList } from './ZonePanels';
+ 
+ /**
+  * The beach safety map, used by BOTH the visitor page and the authority dashboard. Both get their
+- * zones from the same shared records (shared/geo/zones.ts), so the two views cannot disagree.
++ * zones from the same shared records (shared/geo/zones.ts) and the same /api/risk assessment, so
++ * the two views cannot disagree.
++ *
++ * Zones come from exactly one of these, never a mixture:
++ *  - demonstration mode ON : SIMULATED illustrative zones (green, orange, red and gray)
++ *  - demonstration mode OFF: verified or authority zones (none exist yet) plus one beach-area
++ *    indicator computed from the real marine forecast. Missing evidence gives a gray indicator,
++ *    and a failed request gives no overlay at all. Nothing is turned into green.
+  *
+  * The parent must key this component by beach id so that nothing, including the selected zone and
+  * the map itself, can survive a beach switch.
+@@ -24,7 +33,29 @@
+   variant: 'visitor' | 'authority';
+   onStatusChange?: (status: MapStatus) => void;
+ }) {
+-  const zones = useMemo(() => getZonesForBeach(beach.id, { includeSimulated }), [beach.id, includeSimulated]);
++  const { state: risk } = useResource<RiskResponse>(`/api/risk?beachId=${encodeURIComponent(beach.id)}`, false);
++
++  const liveZone = useMemo<BeachZone | null>(() => {
++    if (includeSimulated) return null; // live and simulated information are never mixed
++    const assessment = risk.kind === 'ok' ? risk.data.assessment : risk.kind === 'error' ? (risk.body?.assessment ?? null) : null;
++    if (!assessment) return null;
++    const level = assessment.level === 'yellow' ? 'orange' : assessment.level;
++    const zone = buildLiveIndicatorZone(beach.id, {
++      level,
++      reasons: assessment.reasons,
++      modelTime: risk.kind === 'ok' ? risk.data.evidence.modelTime : null,
++    });
++    if (zone && assessment.provenance === 'authority-entered') {
++      // A confirmed closure or hazard is a record, not a model result.
++      return { ...zone, source: 'authority', sourceName: 'Confirmed closure or hazard record', updatedAt: undefined };
++    }
++    return zone;
++  }, [beach.id, includeSimulated, risk]);
++
++  const zones = useMemo(
++    () => [...getZonesForBeach(beach.id, { includeSimulated }), ...(liveZone ? [liveZone] : [])],
++    [beach.id, includeSimulated, liveZone],
++  );
+   const incidents = useMemo(
+     () => (variant === 'authority' && includeSimulated ? SIMULATED_INCIDENTS.filter((item) => item.beachId === beach.id) : []),
+     [beach.id, includeSimulated, variant],
+@@ -32,6 +63,7 @@
+   const [selectedId, setSelectedId] = useState<string | null>(null);
+   // A stale id (zones changed) resolves to no selection instead of an old beach's zone.
+   const selected = zones.find((zone) => zone.id === selectedId) ?? null;
++  const hasSimulated = zones.some((zone) => zone.source === 'simulated');
+ 
+   return (
+     <div className={`ds-mapwrap ds-mapwrap--${variant}`}>
+@@ -45,17 +77,30 @@
+           onStatusChange={onStatusChange}
+           showLayerBar={variant === 'authority'}
+         />
+-        {zones.length === 0 && <p className="ds-map-note">{NO_ZONE_DATA_MESSAGE} Colours appear here only when verified zones exist.</p>}
+-        {zones.length > 0 && zones.some((zone) => zone.source === 'simulated') && (
++        {zones.length === 0 && (
++          <p className="ds-map-note">
++            {NO_ZONE_DATA_MESSAGE}{' '}
++            {risk.kind === 'loading'
++              ? 'Loading the sea-state indicator…'
++              : 'No sea-state indicator could be computed, so no colour is shown. Unknown is never treated as safe.'}
++          </p>
++        )}
++        {hasSimulated && (
+           <p className="ds-map-note">
+             <strong>SIMULATED zones are shown.</strong> They are illustrative demonstration overlays, not surveyed boundaries
+-            or real hazards.
++            or real hazards. The live sea-state indicator is hidden while demonstration mode is on.
++          </p>
++        )}
++        {!hasSimulated && liveZone && (
++          <p className="ds-map-note">
++            The coloured area is a <strong>beach-area sea-state indicator</strong> from a modelled forecast. It is not a surveyed
++            zone and not a safety assessment. Gray means there is not enough current evidence.
+           </p>
+         )}
+       </div>
+ 
+       <aside className="ds-side" aria-label="Map legend and zone details">
+-        <ZoneLegend showSimulatedKey={zones.some((zone) => zone.source === 'simulated')} />
++        <ZoneLegend showSimulatedKey={hasSimulated} />
+         <section className="ds-card" aria-labelledby="ds-zone-title">
+           <header className="ds-card__head">
+             <h3 id="ds-zone-title" className="ds-card__title">
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/features/map/ZonePanels.tsx m/src/features/map/ZonePanels.tsx
+--- a/src/features/map/ZonePanels.tsx	2026-11-04 01:32:26.000000000 +0000
++++ b/src/features/map/ZonePanels.tsx	2026-11-04 04:54:38.117885398 +0000
+@@ -10,7 +10,7 @@
+   type ZoneLevel,
+ } from '../../../shared/geo/zones';
+ 
+-const LEVELS: readonly ZoneLevel[] = ['green', 'yellow', 'red', 'gray'];
++const LEVELS: readonly ZoneLevel[] = ['green', 'orange', 'red', 'gray'];
+ 
+ const CLASSIFICATION_LABEL: Record<BeachZone['classification'], string> = {
+   low: 'Lower risk',
+@@ -150,9 +150,11 @@
+   const provenance =
+     zone.source === 'simulated'
+       ? 'SIMULATED demonstration data. Not live and not real.'
+-      : zone.source === 'authority'
+-        ? 'Manually provided by an authority.'
+-        : 'Verified record.';
++      : zone.source === 'live-model'
++        ? 'Computed from a modelled marine forecast. Not a surveyed zone and not a safety assessment.'
++        : zone.source === 'authority'
++          ? 'Manually provided by an authority.'
++          : 'Verified record.';
+ 
+   return (
+     <div className="ds-detail" aria-live="polite">
+@@ -186,6 +188,8 @@
+           <>
+             <dt>Zone ID</dt>
+             <dd className="cc-mono">{zone.id}</dd>
++            <dt>Source key</dt>
++            <dd className="cc-mono">{zone.source}</dd>
+           </>
+         )}
+       </dl>
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/features/monitoring/panels.tsx m/src/features/monitoring/panels.tsx
+--- a/src/features/monitoring/panels.tsx	2026-11-04 01:32:26.000000000 +0000
++++ b/src/features/monitoring/panels.tsx	2026-11-04 04:54:38.122378148 +0000
+@@ -334,8 +334,12 @@
+             open-meteo.com
+           </a>
+           ). Model grid point {marine.response.data.gridPoint.latitude.toFixed(2)}° N,{' '}
+-          {marine.response.data.gridPoint.longitude.toFixed(2)}° E. Wave direction and swell detail are
+-          stored but not displayed here.
++          {marine.response.data.gridPoint.longitude.toFixed(2)}° E
++          {typeof marine.response.data.gridDistanceKm === 'number'
++            ? ` (${marine.response.data.gridDistanceKm.toFixed(1)} km from the beach reference point)`
++            : ''}
++          {marine.response.data.gridSelection === 'offshore-probe' ? ', found by an offshore probe' : ''}. Wave
++          direction and swell detail are stored but not displayed here.
+         </p>
+       )}
+ 
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/tourist/BeachView.tsx m/src/tourist/BeachView.tsx
+--- a/src/tourist/BeachView.tsx	2026-11-04 01:32:26.000000000 +0000
++++ b/src/tourist/BeachView.tsx	2026-11-04 04:54:38.126894134 +0000
+@@ -45,7 +45,7 @@
+             <RiskCard
+               beachId={beach.id}
+               beachName={beach.name}
+-              extraNote={`The prototype applies one generic wave-height rule to every beach. It has not been validated for ${beach.name}.`}
++              extraNote={`The prototype applies the same illustrative sea-state rules to every beach. They have not been validated for ${beach.name}.`}
+             />
+             <ConditionTiles beachId={beach.id} beachName={beach.name} />
+           </div>
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/tourist/ConditionTiles.tsx m/src/tourist/ConditionTiles.tsx
+--- a/src/tourist/ConditionTiles.tsx	2026-10-26 06:08:52.000000000 +0000
++++ b/src/tourist/ConditionTiles.tsx	2026-11-03 20:24:06.255776165 +0000
+@@ -58,9 +58,11 @@
+         <div className="vs-pad" role="alert">
+           <p className="vs-error">Conditions are unavailable: {state.message}</p>
+           <p className="vs-hint">No numbers are shown because none could be retrieved. This does not mean conditions are calm.</p>
+-          <button type="button" className="vs-btn" onClick={reload}>
+-            Try again
+-          </button>
++          {state.body?.retryable !== false && (
++            <button type="button" className="vs-btn" onClick={reload}>
++              Try again
++            </button>
++          )}
+         </div>
+       )}
+ 
+@@ -101,7 +103,8 @@
+           )}
+           <p className="vs-conditions__foot">
+             Modelled forecast for the sea area near {beachName} from {data.attribution}. It is not a measurement taken at the
+-            beach.
++            beach. Model grid point {data.data.gridPoint.latitude.toFixed(2)}° N, {data.data.gridPoint.longitude.toFixed(2)}° E
++            {typeof data.data.gridDistanceKm === 'number' ? ` (${data.data.gridDistanceKm.toFixed(1)} km from the beach point)` : ''}.
+           </p>
+         </>
+       )}
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/tourist/RiskCard.tsx m/src/tourist/RiskCard.tsx
+--- a/src/tourist/RiskCard.tsx	2026-11-04 01:32:26.000000000 +0000
++++ b/src/tourist/RiskCard.tsx	2026-11-04 04:54:38.133276421 +0000
+@@ -6,14 +6,14 @@
+ 
+ const LABELS: Record<RiskLevel, string> = {
+   red: 'Critical',
+-  orange: 'Elevated',
++  orange: 'Caution',
+   yellow: 'Moderate',
+-  green: 'Low (provisional)',
++  green: 'Lower assessed risk (provisional)',
+   gray: 'Not assessed',
+ };
+ 
+ const LIMITATION =
+-  'This is a prototype indicator based only on one modelled wave-height forecast. It cannot detect rip currents or local hazards, it is not an official assessment, and a low reading never means the beach is safe. Check posted signs and any lifeguard guidance on the beach.';
++  'This is a prototype sea-state indicator built from one modelled forecast (wave height, period, direction, swell and wind-wave information, and data freshness). Its thresholds are illustrative and not validated. It cannot detect rip currents or local hazards, it is not an official assessment, and a lower reading never means the beach is safe. Check posted signs and any lifeguard guidance on the beach.';
+ 
+ export function RiskCard({
+   beachId,
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/tourist/types.ts m/src/tourist/types.ts
+--- a/src/tourist/types.ts	2026-10-26 06:08:52.000000000 +0000
++++ b/src/tourist/types.ts	2026-11-03 20:24:12.445679851 +0000
+@@ -88,6 +88,7 @@
+   score: number | null;
+   assessmentStatus: 'provisional' | 'insufficient-evidence' | 'override';
+   reasons: string[];
++  provenance?: 'live-model' | 'unavailable' | 'authority-entered';
+   disclaimer: string;
+ }
+ 
+@@ -110,6 +111,7 @@
+   fields?: Record<string, string>;
+   recorded?: boolean;
+   retryAfterSeconds?: number;
++  retryable?: boolean;
+   assessment?: RiskAssessmentDto;
+ }
+ 
+@@ -125,6 +127,8 @@
+     fetchedAt: string;
+     modelAgeSeconds: number | null;
+     gridPoint: { latitude: number; longitude: number };
++    gridDistanceKm?: number | null;
++    gridSelection?: 'nearest-sea-cell' | 'offshore-probe' | null;
+     waveHeightM: number | null;
+     wavePeriodSeconds: number | null;
+     seaSurfaceTemperatureC: number | null;
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/src/types/marine.ts m/src/types/marine.ts
+--- a/src/types/marine.ts	2026-10-24 17:13:10.000000000 +0000
++++ b/src/types/marine.ts	2026-11-04 04:54:38.139723117 +0000
+@@ -14,6 +14,11 @@
+     modelAgeSeconds: number | null;
+     fetchedAgeSeconds: number;
+     gridPoint: { latitude: number; longitude: number };
++    /** Optional: absent when the API is an older build or the stored record predates grid selection. */
++    gridDistanceKm?: number | null;
++    gridSelection?: 'nearest-sea-cell' | 'offshore-probe' | null;
++    requestPoint?: { latitude: number; longitude: number } | null;
++    qualityNotes?: string[];
+     waveHeightM: number | null;
+     wavePeriodSeconds: number | null;
+     waveDirectionDegrees: number | null;
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/tests/demo-data.test.ts m/tests/demo-data.test.ts
+--- a/tests/demo-data.test.ts	2026-11-04 01:32:26.000000000 +0000
++++ b/tests/demo-data.test.ts	2026-11-04 04:54:38.144486300 +0000
+@@ -46,10 +46,15 @@
+     }
+   });
+ 
+-  it('never presents a simulated zone as safe', () => {
++  it('labels every simulated zone, including the green ones, as simulated demonstration data', () => {
++    // Demonstration mode deliberately shows green, orange, red and gray so the map can be demonstrated.
++    // A green simulated zone is therefore allowed, but it must always carry the SIMULATED source and note.
+     for (const zone of SIMULATED_ZONES) {
+-      expect(zone.classification).not.toBe('low');
+-      expect(displayLevel(zone).level).not.toBe('green');
++      expect(zone.source).toBe('simulated');
++      if (zone.classification === 'low') {
++        expect(displayLevel(zone).level).toBe('green');
++        expect(displayLevel(zone).note).toContain('SIMULATED');
++      }
+     }
+   });
+ 
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/tests/geo-zones.test.ts m/tests/geo-zones.test.ts
+--- a/tests/geo-zones.test.ts	2026-11-04 01:32:26.000000000 +0000
++++ b/tests/geo-zones.test.ts	2026-11-04 04:54:38.149375061 +0000
+@@ -7,6 +7,7 @@
+   ZONE_LEVEL_COLOR,
+   displayLevel,
+   geometryProblem,
++  buildLiveIndicatorZone,
+   getZonesForBeach,
+   isValidZone,
+   type BeachZone,
+@@ -66,9 +67,9 @@
+ describe('zone display level: unknown is never safer than recorded', () => {
+   const day = '2026-10-30T10:00:00Z';
+ 
+-  it('maps high to red, moderate to yellow and unknown to gray', () => {
++  it('maps high to red, moderate to orange and unknown to gray', () => {
+     expect(displayLevel(zone({ classification: 'high' })).level).toBe('red');
+-    expect(displayLevel(zone({ classification: 'moderate' })).level).toBe('yellow');
++    expect(displayLevel(zone({ classification: 'moderate' })).level).toBe('orange');
+     expect(displayLevel(zone({ classification: 'unknown' })).level).toBe('gray');
+   });
+ 
+@@ -90,9 +91,15 @@
+     }
+   });
+ 
+-  it('never shows a simulated zone as green, even if marked low', () => {
++  it('shows a simulated low zone as green only with a SIMULATED note, never as a verified result', () => {
+     const result = displayLevel(zone({ classification: 'low', source: 'simulated', reason: 'Demo', updatedAt: day }));
+-    expect(result.level).toBe('gray');
++    expect(result.level).toBe('green');
++    expect(result.note).toContain('SIMULATED');
++  });
++
++  it('shows a live-model low zone green only with a reason and a model time', () => {
++    expect(displayLevel(zone({ classification: 'low', source: 'live-model', reason: 'Complete low sea state', updatedAt: day })).level).toBe('green');
++    expect(displayLevel(zone({ classification: 'low', source: 'live-model', reason: 'Complete low sea state' })).level).toBe('gray');
+   });
+ 
+   it('uses four distinct colours for the four levels', () => {
+@@ -114,20 +121,44 @@
+     const rk = getZonesForBeach('rk-beach', { includeSimulated: true });
+     expect(rushikonda.length).toBeGreaterThan(0);
+     expect(rk.length).toBeGreaterThan(0);
++    expect(rk).toHaveLength(4);
+     for (const z of rushikonda) expect(z.beachId).toBe('rushikonda');
+     for (const z of rk) expect(z.beachId).toBe('rk-beach');
+     const rkIds = rk.map((z) => z.id);
+     expect(rushikonda.filter((z) => rkIds.includes(z.id))).toHaveLength(0);
+   });
+ 
+-  it('does not invent demonstration zones for any other beach', () => {
++  it('provides green, orange, red and gray demonstration zones for every registered beach', () => {
+     for (const beach of BEACHES) {
+-      if (beach.id === 'rushikonda' || beach.id === 'rk-beach') continue;
+-      expect(getZonesForBeach(beach.id, { includeSimulated: true })).toHaveLength(0);
++      const levels = getZonesForBeach(beach.id, { includeSimulated: true }).map((z) => displayLevel(z).level);
++      expect([...levels].sort()).toEqual(['gray', 'green', 'orange', 'red']);
+     }
++  });
++
++  it('creates no demonstration zones for an unregistered beach', () => {
+     expect(getZonesForBeach('atlantis', { includeSimulated: true })).toHaveLength(0);
+   });
+ 
++  it('varies the order of demonstration colours between beaches', () => {
++    const orders = new Set(BEACHES.map((b) => getZonesForBeach(b.id, { includeSimulated: true }).map((z) => z.classification).join(',')));
++    expect(orders.size).toBeGreaterThan(1);
++  });
++
++  it('builds a live indicator only from a real level, and keeps gray gray', () => {
++    const day = '2026-10-30T10:00:00Z';
++    const gray = buildLiveIndicatorZone('marina-chennai', { level: 'gray', reasons: ['Marine forecast evidence is unavailable.'], modelTime: null });
++    expect(gray && displayLevel(gray).level).toBe('gray');
++    expect(gray?.source).toBe('live-model');
++    const orange = buildLiveIndicatorZone('marina-chennai', { level: 'orange', reasons: ['x'], modelTime: day });
++    expect(orange && displayLevel(orange).level).toBe('orange');
++    expect(buildLiveIndicatorZone('atlantis', { level: 'green', reasons: ['x'], modelTime: day })).toBeNull();
++  });
++
++  it('never turns a missing live model time into green', () => {
++    const noTime = buildLiveIndicatorZone('marina-chennai', { level: 'green', reasons: ['Lower assessed sea-state risk'], modelTime: null });
++    expect(noTime && displayLevel(noTime).level).toBe('gray');
++  });
++
+   it('labels every simulated zone as simulated and keeps it near its own beach', () => {
+     for (const z of SIMULATED_ZONES) {
+       expect(z.source).toBe('simulated');
+@@ -139,10 +170,9 @@
+     expect(new Set(SIMULATED_ZONES.map((z) => z.id)).size).toBe(SIMULATED_ZONES.length);
+   });
+ 
+-  it('never displays any zone in the data as green', () => {
+-    for (const z of [...VERIFIED_ZONES, ...SIMULATED_ZONES]) {
+-      expect(displayLevel(z).level).not.toBe('green');
+-    }
++  it('never displays a non-simulated stored zone as green, and keeps every green demo zone labelled simulated', () => {
++    for (const z of VERIFIED_ZONES) expect(displayLevel(z).level).not.toBe('green');
++    for (const z of SIMULATED_ZONES) expect(z.source).toBe('simulated');
+   });
+ 
+   it('drops inactive zones and zones with invalid geometry before they reach a map', () => {
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/tests/marine-beaches.test.ts m/tests/marine-beaches.test.ts
+--- a/tests/marine-beaches.test.ts	2026-11-04 01:32:26.000000000 +0000
++++ b/tests/marine-beaches.test.ts	2026-11-04 04:54:38.154021340 +0000
+@@ -4,6 +4,7 @@
+ import { createMarineService } from '../server/marine/service';
+ import type { MarineConditions } from '../server/types/marine';
+ import { BEACHES } from '../shared/geo/beaches';
++import { destinationPoint, seawardBearing } from '../shared/geo/coast';
+ 
+ describe('marine beaches come from the central registry', () => {
+   it('keeps the existing ids and coordinates working', () => {
+@@ -27,12 +28,20 @@
+   });
+ });
+ 
++function gridFor(beachId: string): { latitude: number; longitude: number } {
++  const beach = BEACHES.find((b) => b.id === beachId);
++  const bearing = seawardBearing(beachId);
++  if (!beach || bearing === undefined) throw new Error(`no beach ${beachId}`);
++  return destinationPoint(beach.lat, beach.lng, bearing, 5);
++}
++
+ function record(beachId: string, wave: number): MarineConditions {
+   return {
+     beachId,
+     source: 'open-meteo-marine',
+     status: 'available',
+-    coordinates: { latitude: 13, longitude: 80 },
++    // A plausible grid point 5 km seaward of the beach, as a real stored record would carry.
++    coordinates: gridFor(beachId),
+     observedAt: new Date().toISOString(),
+     fetchedAt: new Date().toISOString(),
+     waveHeightM: wave,
+@@ -155,6 +164,6 @@
+     expect(Math.round(distanceKm(13, 80, 13, 80))).toBe(0);
+     const d = distanceKm(17.7825, 83.3851, 17.79, 83.46);
+     expect(d > 5 && d < 12).toBe(true);
+-    expect(MAX_GRID_DISTANCE_KM).toBe(50);
++    expect(MAX_GRID_DISTANCE_KM).toBe(40);
+   });
+ });
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/tests/marine-coverage.test.ts m/tests/marine-coverage.test.ts
+--- a/tests/marine-coverage.test.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/marine-coverage.test.ts	2026-11-03 20:25:39.190896619 +0000
+@@ -0,0 +1,395 @@
++import { afterEach, describe, expect, it } from 'vitest';
++import { getMarineBeach } from '../server/marine/beaches';
++import { MarineCoverageError, fetchMarineConditions } from '../server/marine/openMeteo';
++import { OFFSHORE_PROBE_KM, candidatePoints, coordinateProblem, gridProblem } from '../server/marine/seaCells';
++import { COVERAGE_BACKOFF_MS, createMarineService, isUsableRecord } from '../server/marine/service';
++import type { MarineConditions } from '../server/types/marine';
++import { BEACHES } from '../shared/geo/beaches';
++import { beachesMissingBearing, destinationPoint, seawardBearing } from '../shared/geo/coast';
++
++/** The ten beaches requested for the coverage check (Marina is registered as marina-chennai). */
++const REQUESTED = ['rushikonda', 'rk-beach', 'marina-chennai', 'varkala', 'baga', 'juhu', 'gokarna', 'puri', 'digha', 'mandvi'];
++
++const realFetch = globalThis.fetch;
++afterEach(() => {
++  globalThis.fetch = realFetch;
++});
++
++interface Sent {
++  lat: number;
++  lng: number;
++  url: URL;
++}
++
++function modelTime(): string {
++  return new Date().toISOString().slice(0, 16); // provider style: no zone suffix
++}
++
++type Responder = (lat: number, lng: number, call: number) => { status?: number; body?: unknown };
++
++/** Fake Open-Meteo: records requests and answers with a function of the requested point. */
++function fakeProvider(responder: Responder): Sent[] {
++  const sent: Sent[] = [];
++  globalThis.fetch = (async (input: unknown) => {
++    const url = new URL(String(input));
++    const lat = Number(url.searchParams.get('latitude'));
++    const lng = Number(url.searchParams.get('longitude'));
++    sent.push({ lat, lng, url });
++    const { status = 200, body } = responder(lat, lng, sent.length);
++    return { ok: status >= 200 && status < 300, status, json: async () => body };
++  }) as unknown as typeof fetch;
++  return sent;
++}
++
++/** Snap to a 1/12 degree lattice, like a model grid, and answer with plausible values. */
++function snapped(overrides: Record<string, unknown> = {}) {
++  return (lat: number, lng: number) => ({
++    body: {
++      latitude: Math.round(lat * 12) / 12,
++      longitude: Math.round(lng * 12) / 12,
++      current: {
++        time: modelTime(),
++        wave_height: 0.9,
++        wave_period: 7.5,
++        wave_direction: 120,
++        wind_wave_height: 0.3,
++        swell_wave_height: 0.7,
++        swell_wave_period: 8,
++        swell_wave_direction: 125,
++        sea_surface_temperature: 28.4,
++        ...overrides,
++      },
++    },
++  });
++}
++
++function beachOf(id: string) {
++  const beach = getMarineBeach(id);
++  if (!beach) throw new Error(`beach ${id} not registered`);
++  return beach;
++}
++
++describe('coordinate-driven marine requests', () => {
++  it('registers every requested beach and gives every registered beach a seaward bearing', () => {
++    for (const id of REQUESTED) expect(getMarineBeach(id)).toBeDefined();
++    expect(beachesMissingBearing()).toEqual([]);
++  });
++
++  it('serves every registered beach from its own coordinates, with a validated grid point', async () => {
++    fakeProvider(snapped());
++    for (const beach of BEACHES) {
++      const record = await fetchMarineConditions(beachOf(beach.id));
++      expect(record.beachId).toBe(beach.id);
++      expect(record.source).toBe('open-meteo-marine');
++      expect(record.provenance).toBe('modelled-forecast');
++      expect(gridProblem(beachOf(beach.id), record.coordinates.latitude, record.coordinates.longitude)).toBeNull();
++      expect(record.requestPoint).toBeDefined();
++      expect(record.gridDistanceKm).toBeDefined();
++      expect(record.waveHeightM).toBe(0.9);
++    }
++  });
++
++  it('asks the provider about the beach point first, using sea-cell selection', async () => {
++    const sent = fakeProvider(snapped());
++    const beach = beachOf('juhu');
++    await fetchMarineConditions(beach);
++    expect(sent[0].lat).toBeCloseTo(beach.latitude, 4);
++    expect(sent[0].lng).toBeCloseTo(beach.longitude, 4);
++    expect(sent[0].url.searchParams.get('cell_selection')).toBe('sea');
++  });
++
++  it('places offshore probes along each beach\u2019s own bearing, not one fixed direction', () => {
++    const east = candidatePoints(beachOf('marina-chennai'));
++    const west = candidatePoints(beachOf('baga'));
++    expect(east).toHaveLength(1 + OFFSHORE_PROBE_KM.length);
++    expect(east[1].longitude > beachOf('marina-chennai').longitude).toBe(true); // east coast: probe goes east
++    expect(west[1].longitude < beachOf('baga').longitude).toBe(true); // west coast: probe goes west
++    expect(seawardBearing('digha')).not.toBe(seawardBearing('baga'));
++  });
++});
++
++describe('grid-point selection and validation', () => {
++  const marina = beachOf('marina-chennai');
++
++  it('accepts a nearby seaward grid point', () => {
++    const g = destinationPoint(marina.latitude, marina.longitude, 90, 8);
++    expect(gridProblem(marina, g.latitude, g.longitude)).toBeNull();
++  });
++
++  it('rejects a grid point on the landward side of the coast', () => {
++    const g = destinationPoint(marina.latitude, marina.longitude, 270, 12);
++    expect(gridProblem(marina, g.latitude, g.longitude)).toContain('landward');
++  });
++
++  it('rejects a grid point that is too far away', () => {
++    const g = destinationPoint(marina.latitude, marina.longitude, 90, 60);
++    expect(gridProblem(marina, g.latitude, g.longitude)).toContain('too far');
++  });
++
++  it('rejects grid points that are not valid coordinates', () => {
++    expect(gridProblem(marina, Number.NaN, 80)).toContain('invalid');
++    expect(gridProblem(marina, 13, undefined)).toContain('invalid');
++    expect(gridProblem(marina, 120, 80)).toContain('invalid');
++  });
++
++  it('falls back to an offshore probe when the nearest cell is on the wrong side', async () => {
++    const landward = destinationPoint(marina.latitude, marina.longitude, 270, 12);
++    fakeProvider((lat, lng, call) =>
++      call === 1
++        ? { body: { latitude: landward.latitude, longitude: landward.longitude, current: { time: modelTime(), wave_height: 1, wave_period: 6 } } }
++        : snapped()(lat, lng),
++    );
++    const record = await fetchMarineConditions(marina);
++    expect(record.gridSelection).toBe('offshore-probe');
++  });
++});
++
++describe('invalid coordinates and unsupported locations', () => {
++  it('rejects invalid coordinates without calling the provider', async () => {
++    const sent = fakeProvider(snapped());
++    for (const [latitude, longitude] of [[Number.NaN, 80], [95, 80], [13, 200], [0, 0], [51.5, -0.1]]) {
++      let error: unknown = null;
++      try {
++        await fetchMarineConditions({ beachId: 'marina-chennai', latitude, longitude });
++      } catch (e) {
++        error = e;
++      }
++      expect(error instanceof MarineCoverageError).toBe(true);
++    }
++    expect(sent).toHaveLength(0);
++    expect(coordinateProblem(13, 80)).toBeNull();
++  });
++
++  it('reports no coverage when every grid point is too far, and tries no other beach', async () => {
++    const sent = fakeProvider(() => ({ body: { latitude: 9, longitude: 77, current: { time: modelTime(), wave_height: 1 } } }));
++    let error: Error | null = null;
++    try {
++      await fetchMarineConditions(beachOf('marina-chennai'));
++    } catch (e) {
++      error = e as Error;
++    }
++    expect(error instanceof MarineCoverageError).toBe(true);
++    expect(error?.message).toContain('too far');
++    expect(sent).toHaveLength(1 + OFFSHORE_PROBE_KM.length);
++  });
++
++  it('treats an HTTP 4xx as no data at that point, but an HTTP 5xx as a transient failure', async () => {
++    fakeProvider(() => ({ status: 400, body: {} }));
++    let coverage: unknown = null;
++    try {
++      await fetchMarineConditions(beachOf('puri'));
++    } catch (e) {
++      coverage = e;
++    }
++    expect(coverage instanceof MarineCoverageError).toBe(true);
++
++    const sent = fakeProvider(() => ({ status: 503, body: {} }));
++    let transient: unknown = null;
++    try {
++      await fetchMarineConditions(beachOf('puri'));
++    } catch (e) {
++      transient = e;
++    }
++    expect(transient instanceof MarineCoverageError).toBe(false);
++    expect(sent).toHaveLength(1);
++  });
++});
++
++describe('value validation', () => {
++  it('drops out-of-range values to null and records why, never clamping or inventing', async () => {
++    fakeProvider(snapped({ wave_height: 250, wave_direction: 400, sea_surface_temperature: -5 }));
++    const record = await fetchMarineConditions(beachOf('varkala'));
++    expect(record.waveHeightM).toBeNull();
++    expect(record.waveDirectionDegrees).toBeNull();
++    expect(record.seaSurfaceTemperatureC).toBeNull();
++    expect(record.wavePeriodSeconds).toBe(7.5);
++    expect(record.qualityNotes?.length).toBe(3);
++  });
++
++  it('keeps missing fields null instead of zero', async () => {
++    fakeProvider(snapped({ wave_period: null, swell_wave_height: undefined }));
++    const record = await fetchMarineConditions(beachOf('gokarna'));
++    expect(record.wavePeriodSeconds).toBeNull();
++    expect(record.swellWaveHeightM).toBeNull();
++  });
++
++  it('refuses an answer with no usable primary measurement', async () => {
++    fakeProvider(snapped({ wave_height: null, wave_period: null, sea_surface_temperature: null }));
++    let error: Error | null = null;
++    try {
++      await fetchMarineConditions(beachOf('digha'));
++    } catch (e) {
++      error = e as Error;
++    }
++    expect(error?.message).toContain('no usable marine values');
++  });
++
++  it('refuses a missing, unreadable or future model time', async () => {
++    for (const time of [undefined, 'not a time', new Date(Date.now() + 48 * 3600_000).toISOString().slice(0, 16)]) {
++      fakeProvider(snapped({ time }));
++      let error: unknown = null;
++      try {
++        await fetchMarineConditions(beachOf('mandvi'));
++      } catch (e) {
++        error = e;
++      }
++      expect(error instanceof MarineCoverageError).toBe(true);
++    }
++  });
++
++  it('keeps the model time and the retrieval time separate', async () => {
++    fakeProvider(snapped({ time: '2026-10-30T10:00' }));
++    const record = await fetchMarineConditions(beachOf('baga'));
++    expect(record.observedAt).toBe('2026-10-30T10:00');
++    expect(record.fetchedAt).not.toBe(record.observedAt);
++    expect(Number.isNaN(Date.parse(record.fetchedAt))).toBe(false);
++  });
++});
++
++function memoryService(opts: { stored?: Map<string, MarineConditions>; now?: () => number } = {}) {
++  const stored = opts.stored ?? new Map<string, MarineConditions>();
++  const calls: string[] = [];
++  const service = createMarineService({
++    resolveBeach: getMarineBeach,
++    fetchFresh: async (beach) => {
++      calls.push(beach.beachId);
++      return fetchMarineConditions(beach);
++    },
++    loadLatest: async (id) => stored.get(id) ?? null,
++    save: async (c) => {
++      stored.set(c.beachId, c);
++    },
++    now: opts.now ?? (() => Date.now()),
++  });
++  return { service, stored, calls };
++}
++
++describe('cache isolation and beach switching', () => {
++  it('never shows one beach\u2019s forecast for another, however the calls interleave', async () => {
++    fakeProvider((lat, lng) => snapped({ wave_height: lat > 15 ? 0.5 : 2.0 })(lat, lng));
++    const { service } = memoryService();
++    const [a, b] = await Promise.all([service.getConditions('rushikonda'), service.getConditions('marina-chennai')]);
++    const a2 = await service.getConditions('rushikonda');
++    expect(a.ok && a.body.beachId).toBe('rushikonda');
++    expect(a.ok && a.body.data.waveHeightM).toBe(0.5);
++    expect(b.ok && b.body.beachId).toBe('marina-chennai');
++    expect(b.ok && b.body.data.waveHeightM).toBe(2);
++    expect(a2.ok && a2.body.cache).toBe('hit');
++    expect(a2.ok && a2.body.data.waveHeightM).toBe(0.5);
++  });
++
++  it('ignores a stored record that belongs to a different beach, even if returned for this one', async () => {
++    fakeProvider(snapped({ wave_height: 1.1 }));
++    const first = memoryService();
++    await first.service.getConditions('rushikonda');
++    const rushikondaRecord = first.stored.get('rushikonda') as MarineConditions;
++
++    const poisoned = new Map<string, MarineConditions>([['marina-chennai', rushikondaRecord]]);
++    const { service, calls } = memoryService({ stored: poisoned });
++    const result = await service.getConditions('marina-chennai');
++    expect(calls).toEqual(['marina-chennai']); // provider was asked: the foreign record was not served
++    expect(result.ok && result.body.beachId).toBe('marina-chennai');
++    expect(isUsableRecord(rushikondaRecord, beachOf('marina-chennai'))).toBe(false);
++  });
++
++  it('ignores a stored record whose grid point is too far from the beach', async () => {
++    fakeProvider(snapped());
++    const { stored, service } = memoryService();
++    await service.getConditions('juhu');
++    const record = stored.get('juhu') as MarineConditions;
++    const moved = { ...record, coordinates: { latitude: 9, longitude: 77 } };
++    expect(isUsableRecord(moved, beachOf('juhu'))).toBe(false);
++    expect(isUsableRecord({ ...record, source: 'other' as never }, beachOf('juhu'))).toBe(false);
++    expect(isUsableRecord({ ...record, observedAt: 'garbage' }, beachOf('juhu'))).toBe(false);
++  });
++
++  it('keeps grid point, source, model time and retrieval time with every stored record', async () => {
++    fakeProvider(snapped());
++    const { stored, service } = memoryService();
++    await service.getConditions('puri');
++    const r = stored.get('puri') as MarineConditions;
++    expect(r.beachId).toBe('puri');
++    expect(r.source).toBe('open-meteo-marine');
++    expect(Number.isFinite(r.coordinates.latitude)).toBe(true);
++    expect(r.observedAt.length > 0).toBe(true);
++    expect(Number.isNaN(Date.parse(r.fetchedAt))).toBe(false);
++  });
++});
++
++describe('unavailable states and fallback', () => {
++  it('returns an explicit coverage-unavailable result, not retryable, and does not hammer the provider', async () => {
++    const sent = fakeProvider(() => ({ body: { latitude: 9, longitude: 77, current: { time: modelTime(), wave_height: 1 } } }));
++    let clock = Date.now();
++    const { service } = memoryService({ now: () => clock });
++    const first = await service.getConditions('digha');
++    expect(first.ok).toBe(false);
++    if (!first.ok) {
++      expect(first.httpStatus).toBe(503);
++      expect(first.body.error).toBe('marine_coverage_unavailable');
++      expect(first.body.retryable).toBe(false);
++      expect(first.body.message).toContain('coverage is unavailable');
++    }
++    const requests = sent.length;
++    clock += 60_000;
++    await service.getConditions('digha');
++    expect(sent.length).toBe(requests);
++    clock += COVERAGE_BACKOFF_MS;
++    await service.getConditions('digha');
++    expect(sent.length).toBeGreaterThan(requests);
++  });
++
++  it('returns a retryable unavailable result for a transient outage with nothing stored', async () => {
++    fakeProvider(() => ({ status: 503, body: {} }));
++    const { service } = memoryService();
++    const result = await service.getConditions('mandvi');
++    expect(result.ok).toBe(false);
++    if (!result.ok) {
++      expect(result.body.error).toBe('marine_data_unavailable');
++      expect(result.body.retryable).toBe(true);
++    }
++  });
++
++  it('falls back to this beach\u2019s own stored record, flagged, when the provider fails', async () => {
++    fakeProvider(snapped());
++    const { service, stored } = memoryService({ now: () => Date.now() });
++    await service.getConditions('baga');
++    const record = stored.get('baga') as MarineConditions;
++    stored.set('baga', { ...record, fetchedAt: new Date(Date.now() - 3600_000).toISOString() });
++
++    fakeProvider(() => ({ status: 503, body: {} }));
++    const { service: later } = memoryService({ stored });
++    const result = await later.getConditions('baga');
++    expect(result.ok && result.body.cache).toBe('fallback');
++    expect(result.ok && result.body.warning).toContain('Live refresh failed');
++    expect(result.ok && result.body.beachId).toBe('baga');
++  });
++
++  it('reports old model data as stale', async () => {
++    fakeProvider(snapped());
++    const { service, stored } = memoryService();
++    await service.getConditions('gokarna');
++    const record = stored.get('gokarna') as MarineConditions;
++    stored.set('gokarna', {
++      ...record,
++      observedAt: new Date(Date.now() - 6 * 3600_000).toISOString(),
++      fetchedAt: new Date(Date.now() - 60_000).toISOString(),
++    });
++    const { service: later } = memoryService({ stored });
++    const result = await later.getConditions('gokarna');
++    expect(result.ok && result.body.status).toBe('stale');
++  });
++
++  it('exposes grid metadata and never labels the data as a sensor measurement', async () => {
++    fakeProvider(snapped());
++    const { service } = memoryService();
++    const result = await service.getConditions('varkala');
++    expect(result.ok).toBe(true);
++    if (result.ok) {
++      expect(result.body.provenance).toBe('modelled-forecast');
++      expect(result.body.notice).toContain('not direct sensor observations');
++      expect(result.body.data.gridSelection === null).toBe(false);
++      expect(typeof result.body.data.gridDistanceKm).toBe('number');
++      expect(result.body.data.requestPoint === null).toBe(false);
++    }
++  });
++});
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/tests/risk-engine.test.ts m/tests/risk-engine.test.ts
+--- a/tests/risk-engine.test.ts	2026-10-27 23:36:22.000000000 +0000
++++ b/tests/risk-engine.test.ts	2026-11-04 04:54:38.158325606 +0000
+@@ -7,6 +7,12 @@
+   evidenceStatus: 'available' as const,
+   waveHeightM: 0.8,
+   modelAgeSeconds: 600,
++  wavePeriodSeconds: 7,
++  waveDirectionDegrees: 120,
++  windWaveHeightM: 0.3,
++  swellWaveHeightM: 0.6,
++  swellWavePeriodSeconds: 8,
++  seaSurfaceTemperatureC: 28,
+ };
+ 
+ describe('assessBeachRisk', () => {
+@@ -21,7 +27,7 @@
+ 
+   it('uses higher prototype levels for higher wave heights', () => {
+     expect(assessBeachRisk({ ...base, waveHeightM: 1.2 }).level)
+-      .toBe('yellow');
++      .toBe('orange');
+     expect(assessBeachRisk({ ...base, waveHeightM: 1.8 }).level)
+       .toBe('orange');
+     expect(assessBeachRisk({ ...base, waveHeightM: 2.5 }).level)
+@@ -32,10 +38,10 @@
+     expect(assessBeachRisk({ ...base, waveHeightM: 1.1999 }).level)
+       .toBe('green');
+     expect(assessBeachRisk({ ...base, waveHeightM: 1.2 }).level)
+-      .toBe('yellow');
++      .toBe('orange');
+ 
+     expect(assessBeachRisk({ ...base, waveHeightM: 1.7999 }).level)
+-      .toBe('yellow');
++      .toBe('orange');
+     expect(assessBeachRisk({ ...base, waveHeightM: 1.8 }).level)
+       .toBe('orange');
+ 
+@@ -154,6 +160,53 @@
+     expect(result.provenance).toBe('authority-entered');
+   });
+ 
++  it('never gives green from wave height alone: an incomplete forecast is gray', () => {
++    const onlyHeight = {
++      beachId: 'rushikonda',
++      evidenceStatus: 'available' as const,
++      waveHeightM: 0.3,
++      modelAgeSeconds: 600,
++    };
++    const result = assessBeachRisk(onlyHeight);
++    expect(result.level).toBe('gray');
++    expect(result.score).toBeNull();
++    expect(result.reasons.join(' ')).toContain('incomplete');
++  });
++
++  it('names each missing field when a low forecast is incomplete', () => {
++    const result = assessBeachRisk({ ...base, wavePeriodSeconds: null, waveDirectionDegrees: null, swellWaveHeightM: null, windWaveHeightM: null });
++    expect(result.level).toBe('gray');
++    const text = result.reasons.join(' ');
++    expect(text).toContain('wave period');
++    expect(text).toContain('wave direction');
++    expect(text).toContain('swell or wind-wave height');
++  });
++
++  it('raises a low sea state one step for energetic long-period swell', () => {
++    const result = assessBeachRisk({ ...base, waveHeightM: 0.9, swellWaveHeightM: 1.0, swellWavePeriodSeconds: 12 });
++    expect(result.level).toBe('orange');
++    expect(result.reasons.join(' ')).toContain('long-period swell');
++  });
++
++  it('raises a low sea state one step for wind-wave chop', () => {
++    expect(assessBeachRisk({ ...base, waveHeightM: 1.0, windWaveHeightM: 1.2 }).level).toBe('orange');
++  });
++
++  it('raises orange to red with a modifier, and never lowers a level', () => {
++    expect(assessBeachRisk({ ...base, waveHeightM: 1.5, swellWaveHeightM: 1.4, swellWavePeriodSeconds: 11 }).level).toBe('red');
++    expect(assessBeachRisk({ ...base, waveHeightM: 3, swellWaveHeightM: 0.1, swellWavePeriodSeconds: 4, windWaveHeightM: 0.1 }).level).toBe('red');
++  });
++
++  it('does not let sea temperature or direction change the level', () => {
++    const a = assessBeachRisk({ ...base, seaSurfaceTemperatureC: 12, waveDirectionDegrees: 10 });
++    const b = assessBeachRisk({ ...base, seaSurfaceTemperatureC: 33, waveDirectionDegrees: 250 });
++    expect(a.level).toBe(b.level);
++  });
++
++  it('reports the methodology version', () => {
++    expect(assessBeachRisk(base).methodology).toBe('sea-state-indicator-v2');
++  });
++
+   it('includes an explanatory reason and safety disclaimer', () => {
+     const result = assessBeachRisk(base);
+ 
+diff -ruN '--exclude=node_modules' '--exclude=*.patch' '--exclude=repo-inspection.txt' n/tests/risk.test.ts m/tests/risk.test.ts
+--- a/tests/risk.test.ts	2026-10-28 00:01:02.000000000 +0000
++++ b/tests/risk.test.ts	2026-11-03 20:24:43.331130925 +0000
+@@ -54,6 +54,12 @@
+     provenance: 'modelled-forecast',
+     data: {
+       waveHeightM: 0.8,
++      wavePeriodSeconds: 7,
++      waveDirectionDegrees: 120,
++      windWaveHeightM: 0.3,
++      swellWaveHeightM: 0.6,
++      swellWavePeriodSeconds: 8,
++      seaSurfaceTemperatureC: 28,
+       modelAgeSeconds: 600,
+       modelTime: '2026-10-24T12:00:00.000Z',
+       fetchedAt: '2026-10-24T12:10:00.000Z',

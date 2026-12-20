@@ -6,14 +6,14 @@ import { VisitorIcon } from './visitorIcons';
 
 const LABELS: Record<RiskLevel, string> = {
   red: 'Critical',
-  orange: 'Elevated',
+  orange: 'Caution',
   yellow: 'Moderate',
-  green: 'Low (provisional)',
+  green: 'Lower assessed risk (provisional)',
   gray: 'Not assessed',
 };
 
 const LIMITATION =
-  'This is a prototype indicator based only on one modelled wave-height forecast. It cannot detect rip currents or local hazards, it is not an official assessment, and a low reading never means the beach is safe. Check posted signs and any lifeguard guidance on the beach.';
+  'This is a prototype sea-state indicator built from one modelled forecast (wave height, period, direction, swell and wind-wave information, and data freshness). Its thresholds are illustrative and not validated. It cannot detect rip currents or local hazards, it is not an official assessment, and a lower reading never means the beach is safe. Check posted signs and any lifeguard guidance on the beach.';
 
 export function RiskCard({
   beachId,

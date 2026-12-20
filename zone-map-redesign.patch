@@ -1,0 +1,2790 @@
+diff --git a/.env.example b/.env.example
+index 3ffd71b..7af49f8 100644
+--- a/.env.example
++++ b/.env.example
+@@ -12,6 +12,13 @@ VITE_CLERK_PUBLISHABLE_KEY=
+ # Base URL of the Express API, without a trailing slash.
+ VITE_API_BASE_URL=
+ 
++# Optional: satellite imagery tiles for the beach map. Leave both blank to use the default (Esri World
++# Imagery, no API key needed, Esri's terms and attribution apply; check them before a public launch).
++# To use another provider, give an https URL template containing {z}, {x} and {y}, plus its attribution
++# text. A key inside this URL is visible in the browser, so use one restricted to your domain.
++VITE_SATELLITE_TILE_URL=
++VITE_SATELLITE_ATTRIBUTION=
++
+ # ---------------------------------------------------------------------------
+ # Server-only secrets
+ # Used only by the Express API (hosted on Render). Never prefix with VITE_.
+diff --git a/README.md b/README.md
+index a13171d..cdc2129 100644
+--- a/README.md
++++ b/README.md
+@@ -106,3 +106,13 @@ validated for any particular beach and is not an official assessment.
+ 
+ No regional permissions are enforced: choosing a region in the authority dashboard filters what is shown
+ and does not grant or restrict access.
++
++## Beach map and safety zones
++
++Both dashboards share one satellite-based Leaflet map (`src/features/map/`) and one zone model
++(`shared/geo/`). Demonstration mode draws four clearly labelled SIMULATED sections (A to D) along the
++shoreline. Live mode draws one beach-wide indicator from the real marine forecast, because the forecast has
++no detail within a beach. Zone outlines are **illustrative and not surveyed** unless they are replaced with
++mapped coastline data (`npx tsx scripts/fetch-shorelines.ts`) and, for authority-confirmed boundaries, with
++verified zone records. See [docs/map-geometry.md](docs/map-geometry.md) for sources, accuracy, tile-provider
++terms and the optional `VITE_SATELLITE_TILE_URL` setting.
+diff --git a/docs/map-geometry.md b/docs/map-geometry.md
+new file mode 100644
+index 0000000..5568246
+--- /dev/null
++++ b/docs/map-geometry.md
+@@ -0,0 +1,82 @@
++# Beach map: zone geometry, accuracy and tile providers
++
++This page explains what the zone map draws, where each outline comes from, how far it can be trusted,
++and what to check before showing it to the public.
++
++## What the map shows
++
++| Mode | What is drawn | Source |
++|---|---|---|
++| Demonstration mode ON | Four **SIMULATED** sections, A to D, along the shore (green, orange, red and gray) | `buildSimulatedZones` |
++| Demonstration mode OFF | Verified or authority zone records (none exist yet) and **one beach-wide** band from the real marine forecast | `buildLiveIndicatorZone` |
++
++Both dashboards use the same map component and the same model (`shared/geo/mapModel.ts`), so they cannot
++disagree. The two modes never mix: live mode contains no simulated zone, and demonstration mode hides the
++live indicator.
++
++**Live mode is beach-wide on purpose.** The marine forecast has one value set for the surrounding sea area
++and no detail within a beach, so the beach is not split into coloured sections. Dividing it would suggest
++zone-level evidence that does not exist. When the system is given spatially resolved evidence (verified
++hazard records with their own geometry, or authority-entered zones) those records are drawn as their own
++zones through the existing `VERIFIED_ZONES` path.
++
++## Where the outlines come from
++
++Each beach has one **shoreline**, an ordered line with the sea on its right-hand side. Zones are cut from that
++line and offset about 40 m landward and 110 m seaward (`BAND` in `shared/geo/shoreline.ts`).
++
++| Source | Used when | Accuracy label |
++|---|---|---|
++| `approximate-bearing` | Always, today. A 1 km straight line through the beach reference point, perpendicular to a hand-estimated seaward bearing in `shared/geo/coast.ts`. | `illustrative` |
++| `osm-coastline` | After `npx tsx scripts/fetch-shorelines.ts` has been run with network access and the result reviewed. A window of the OpenStreetMap `natural=coastline` nearest the reference point. | `derived-from-osm` |
++
++**Neither is a survey, and neither is an authority-approved boundary.** The map says so on every view
++("Illustrative outlines, not surveyed"), in the legend and in each zone's details.
++
++Why the illustrative line can be wrong: the reference point in the beach registry is only as good as its
++`locationAccuracy` (many are `approximate`, good to roughly a kilometre), and the seaward bearing is
++estimated by hand. So the strips can sit away from the real waterline or be turned slightly. This is the
++reason the generator script exists.
++
++### Getting defensible shorelines
++
++```
++npx tsx scripts/fetch-shorelines.ts --dry          # shows the requests, no network
++npx tsx scripts/fetch-shorelines.ts                # all beaches
++npx tsx scripts/fetch-shorelines.ts puri baga      # chosen beaches (others are kept)
++```
++
++It queries the public Overpass API (`OVERPASS_URL` can point elsewhere), pauses between requests, rejects a
++beach with no coastline within 1.5 km, and writes `shared/geo/shorelines.generated.ts`. Then:
++
++1. Open both dashboards, switch on demonstration mode and check each beach on the satellite basemap.
++2. Fix or drop any beach where the line is wrong (delete its entry; it falls back to the illustrative line).
++3. Keep the attribution. OpenStreetMap data is © OpenStreetMap contributors under the ODbL; check whether its
++   share-alike terms affect how you publish the generated file.
++
++For official boundaries, trace them on the satellite view or take them from an authority survey and add
++them as verified zone records. That is the only route to a boundary the UI can call authority-confirmed.
++
++## Basemaps and licensing
++
++| Basemap | Default | Key needed | Notes |
++|---|---|---|---|
++| Satellite: Esri World Imagery | yes | no | Requires attribution (shown on the map). Esri's terms govern heavy or commercial use; check them, and consider an Esri account or API key, before a public launch. |
++| Street: OpenStreetMap tiles | fallback and "MAP" button | no | The OSM tile usage policy forbids heavy use. A production site should use its own or a commercial tile service. |
++
++Behaviour:
++- The map fits the selected beach (never closer than zoom 17) and uses fractional zoom so the beach fills the view.
++- Esri satellite tiles stop at zoom 17 (`maxNativeZoom`); closer views stretch the last real tile.
++- After four consecutive failed satellite tiles the map switches to the street map and says so. If the street map also
++  fails, it shows "Map unavailable". A single failed tile does not trigger anything.
++
++To use another imagery provider, set `VITE_SATELLITE_TILE_URL` (an `https` template with `{z}`, `{x}`, `{y}`) and
++`VITE_SATELLITE_ATTRIBUTION` in the frontend environment. A key inside that URL is visible in the browser, so use
++one restricted to your domain. Invalid templates are ignored and the default is used.
++
++## What this does not do
++
++- It does not detect rip currents or measure conditions at a spot.
++- It does not give zone-level live risk, because no zone-level data exists.
++- It does not make the simulated demonstration real: simulated zones carry a dashed outline, a SIM tag and a
++  SIMULATED notice, and show sample values that the demo colours are not calculated from.
+diff --git a/scripts/fetch-shorelines.ts b/scripts/fetch-shorelines.ts
+new file mode 100644
+index 0000000..ca6952c
+--- /dev/null
++++ b/scripts/fetch-shorelines.ts
+@@ -0,0 +1,93 @@
++/**
++ * Fetches OpenStreetMap coastline geometry for each registered beach and writes
++ * shared/geo/shorelines.generated.ts. NEEDS NETWORK ACCESS. It does not touch MongoDB.
++ *
++ *   npx tsx scripts/fetch-shorelines.ts                 # every registered beach
++ *   npx tsx scripts/fetch-shorelines.ts puri baga       # chosen beach ids (others are kept)
++ *   npx tsx scripts/fetch-shorelines.ts --dry           # print what would be requested, no network
++ *
++ * Optional: OVERPASS_URL (default https://overpass-api.de/api/interpreter). Requests are made one at
++ * a time with a pause between them, as the public Overpass service asks.
++ *
++ * Review the result before using it: open the map, check that the zones sit on the real shore, and
++ * keep the OpenStreetMap attribution. A beach with no coastline mapped near its reference point is
++ * left out and keeps the illustrative line. Nothing here is a survey.
++ */
++import { readFile, writeFile } from 'node:fs/promises';
++import { fileURLToPath } from 'node:url';
++import { BEACHES } from '../shared/geo/beaches';
++import {
++  overpassQuery,
++  pickShorelineFromOverpass,
++  readGeneratedShorelines,
++  renderGeneratedShorelines,
++  toBeachShoreline,
++  type OverpassWay,
++} from '../shared/geo/osmShoreline';
++import type { BeachShoreline } from '../shared/geo/shoreline';
++
++const OUT = fileURLToPath(new URL('../shared/geo/shorelines.generated.ts', import.meta.url));
++const ENDPOINT = process.env.OVERPASS_URL ?? 'https://overpass-api.de/api/interpreter';
++const PAUSE_MS = 2000;
++
++const args = process.argv.slice(2);
++const dry = args.includes('--dry');
++const chosen = args.filter((a) => !a.startsWith('--'));
++const beaches = chosen.length > 0 ? BEACHES.filter((b) => chosen.includes(b.id)) : BEACHES;
++
++const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
++
++async function existing(): Promise<Record<string, BeachShoreline>> {
++  try {
++    return readGeneratedShorelines(await readFile(OUT, 'utf8'));
++  } catch {
++    return {};
++  }
++}
++
++async function main() {
++  if (chosen.length > 0 && beaches.length !== chosen.length) {
++    const known = new Set(BEACHES.map((b) => b.id));
++    console.error(`Unknown beach id(s): ${chosen.filter((c) => !known.has(c)).join(', ')}`);
++    process.exit(1);
++  }
++  const entries = chosen.length > 0 ? await existing() : {};
++  const missing: string[] = [];
++  const now = new Date().toISOString();
++
++  for (const beach of beaches) {
++    const query = overpassQuery(beach.lat, beach.lng);
++    if (dry) {
++      console.log(`${beach.id}: ${query}`);
++      continue;
++    }
++    try {
++      const response = await fetch(ENDPOINT, {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'beach-safety-platform-shoreline-fetch/1.0' },
++        body: `data=${encodeURIComponent(query)}`,
++      });
++      if (!response.ok) throw new Error(`HTTP ${response.status}`);
++      const json = (await response.json()) as { elements?: OverpassWay[] };
++      const picked = pickShorelineFromOverpass(json.elements ?? [], beach.lat, beach.lng);
++      if (picked) {
++        entries[beach.id] = toBeachShoreline(beach.id, picked, now);
++        console.log(`${beach.id}: OK, ${picked.points.length} points, nearest coastline ${(picked.nearestKm * 1000).toFixed(0)} m from the reference point`);
++      } else {
++        delete entries[beach.id];
++        missing.push(beach.id);
++        console.log(`${beach.id}: no defensible coastline within range, keeps the illustrative line`);
++      }
++    } catch (error) {
++      missing.push(beach.id);
++      console.log(`${beach.id}: request failed (${error instanceof Error ? error.message : 'unknown'}), keeps the illustrative line`);
++    }
++    await sleep(PAUSE_MS);
++  }
++
++  if (dry) return;
++  await writeFile(OUT, renderGeneratedShorelines(entries, missing, now), 'utf8');
++  console.log(`Wrote ${OUT} with ${Object.keys(entries).length} beach shoreline(s).`);
++}
++
++void main();
+diff --git a/shared/geo/coast.ts b/shared/geo/coast.ts
+index a2b86c9..8c91d59 100644
+--- a/shared/geo/coast.ts
++++ b/shared/geo/coast.ts
+@@ -8,7 +8,7 @@ import { BEACHES } from './beaches.js';
+  * out to open water. It is a coarse, per-beach estimate of how the local coast faces, written by
+  * hand from general knowledge of the coastline, NOT surveyed or derived from coastline data. It is
+  * used only to (a) place offshore probe points, (b) reject a model grid point that lies on the
+- * landward side, and (c) orient illustrative demonstration rectangles. Verify against a coastline
++ * landward side, and (c) set the direction of the illustrative shoreline line in shared/geo/shoreline.ts. Verify against a coastline
+  * dataset before any operational use. A beach without an entry gets no offshore probes and no
+  * demonstration zones: nothing is guessed.
+  */
+diff --git a/shared/geo/mapModel.ts b/shared/geo/mapModel.ts
+new file mode 100644
+index 0000000..5528615
+--- /dev/null
++++ b/shared/geo/mapModel.ts
+@@ -0,0 +1,144 @@
++import { getBeach } from './beaches.js';
++import {
++  boundsOfRings,
++  getShoreline,
++  shorelineBounds,
++  type Bounds,
++  type ShorelineAccuracy,
++  type ShorelineLookup,
++  type ShorelineSource,
++} from './shoreline.js';
++import {
++  NO_ZONE_DATA_MESSAGE,
++  buildLiveIndicatorZone,
++  buildSimulatedZones,
++  getZonesForBeach,
++  isValidZone,
++  type BeachZone,
++  type LiveIndicatorInput,
++} from './zones.js';
++
++/**
++ * Decides what the beach map shows for ONE beach. Pure, so the rules can be tested without a browser
++ * and the visitor and authority maps cannot drift apart.
++ *
++ * Zones come from exactly one of these, never a mixture:
++ *   mode 'demo' : verified records plus SIMULATED sections A to D. The live indicator is not built.
++ *   mode 'live' : verified records plus (when supplied) one beach-wide indicator from a real forecast.
++ *                 No simulated zone can appear, and the beach is NOT split into sections, because
++ *                 the forecast has no resolution within a beach.
++ *
++ * A beach without a shoreline (no estimated bearing and no mapped coastline) gets no overlay and
++ * no bounds, and says so, instead of borrowing another beach's geometry.
++ */
++
++export type MapMode = 'demo' | 'live';
++
++export interface LiveEvidence extends LiveIndicatorInput {
++  /** True when a confirmed closure or hazard record (not a model) set the level. */
++  authorityEntered: boolean;
++}
++
++export interface MapGeometryInfo {
++  available: boolean;
++  source: ShorelineSource | null;
++  accuracy: ShorelineAccuracy | null;
++  /** Plain-language note about the outline basis (shown in the legend and details). */
++  note: string;
++  /** Short form of the note, drawn on the map itself. */
++  shortNote: string;
++  attribution: string | null;
++  /** [[south, west], [north, east]] of the drawn band, or null with no geometry. */
++  bounds: Bounds | null;
++}
++
++export interface BeachMapModel {
++  beachId: string;
++  mode: MapMode;
++  zones: BeachZone[];
++  geometry: MapGeometryInfo;
++  /** Set when only a beach-wide assessment is possible, or when the zones are simulated. */
++  limitation: string | null;
++  /** Shown when there is nothing to draw. */
++  emptyMessage: string | null;
++}
++
++export const NO_GEOMETRY_NOTE =
++  'No shoreline geometry is available for this beach, so no zone overlay is drawn. The map is centred on the beach reference point only.';
++
++export const LIVE_LIMITATION =
++  'Live information is beach-wide. The marine forecast has no detail within a beach, so the beach is not divided into zones and no section is coloured separately.';
++
++export const DEMO_LIMITATION =
++  'SIMULATED sections A to D are illustrative demonstration overlays, not surveyed boundaries or real conditions.';
++
++export const NO_GEOMETRY_SHORT_NOTE = 'No zone geometry for this beach';
++
++export function geometryShortNote(source: ShorelineSource, accuracy: ShorelineAccuracy): string {
++  return source === 'osm-coastline' && accuracy === 'derived-from-osm'
++    ? 'Mapped coastline outlines · not surveyed'
++    : 'Illustrative outlines · not surveyed';
++}
++
++export function geometryNote(source: ShorelineSource, accuracy: ShorelineAccuracy): string {
++  if (source === 'osm-coastline' && accuracy === 'derived-from-osm') {
++    return 'Outlines follow mapped OpenStreetMap coastline data. They are not surveyed or authority-approved boundaries.';
++  }
++  return 'Outlines are illustrative: drawn along an estimated coast line, not surveyed, and may not sit exactly on the real shore.';
++}
++
++export function buildBeachMapModel(
++  input: { beachId: string; includeSimulated: boolean; live: LiveEvidence | null },
++  lookup: ShorelineLookup = getShoreline,
++): BeachMapModel {
++  const { beachId, includeSimulated } = input;
++  const mode: MapMode = includeSimulated ? 'demo' : 'live';
++  const beach = getBeach(beachId);
++  const shoreline = beach ? lookup(beachId) : undefined;
++
++  // Verified records come from the shared zone records. Simulated sections and the live indicator are
++  // built from the SAME shoreline lookup, so the map and the tests always use one geometry.
++  const recorded = getZonesForBeach(beachId, { includeSimulated: false });
++  let zones: BeachZone[] = [...recorded];
++
++  if (mode === 'demo') {
++    zones = [...recorded, ...buildSimulatedZones(beachId, lookup).filter((zone) => zone.active && isValidZone(zone))];
++  } else if (input.live) {
++    const indicator = buildLiveIndicatorZone(beachId, input.live, lookup);
++    if (indicator && isValidZone(indicator)) {
++      zones.push(
++        input.live.authorityEntered
++          ? { ...indicator, source: 'authority', sourceName: 'Confirmed closure or hazard record', updatedAt: undefined }
++          : indicator,
++      );
++    }
++  }
++
++  const geometry: MapGeometryInfo = shoreline
++    ? {
++        available: true,
++        source: shoreline.source,
++        accuracy: shoreline.accuracy,
++        note: geometryNote(shoreline.source, shoreline.accuracy),
++        shortNote: geometryShortNote(shoreline.source, shoreline.accuracy),
++        attribution: shoreline.attribution ?? null,
++        bounds:
++          shorelineBounds(shoreline.points) ??
++          boundsOfRings(zones.flatMap((z) => (z.geometry.type === 'Polygon' ? z.geometry.coordinates : z.geometry.coordinates.flat()))),
++      }
++    : { available: false, source: null, accuracy: null, note: NO_GEOMETRY_NOTE, shortNote: NO_GEOMETRY_SHORT_NOTE, attribution: null, bounds: null };
++
++  return {
++    beachId,
++    mode,
++    zones,
++    geometry,
++    limitation:
++      mode === 'demo'
++        ? DEMO_LIMITATION
++        : zones.some((z) => z.source === 'live-model' || z.source === 'authority')
++          ? LIVE_LIMITATION
++          : null,
++    emptyMessage: zones.length === 0 ? NO_ZONE_DATA_MESSAGE : null,
++  };
++}
+diff --git a/shared/geo/osmShoreline.ts b/shared/geo/osmShoreline.ts
+new file mode 100644
+index 0000000..bd5022d
+--- /dev/null
++++ b/shared/geo/osmShoreline.ts
+@@ -0,0 +1,194 @@
++import { distanceKm } from './coast.js';
++import { polylineLengthKm, pointAtDistance, type BeachShoreline, type Position } from './shoreline.js';
++
++/**
++ * Turns OpenStreetMap coastline ways (Overpass `out geom` JSON) into a BeachShoreline. Pure: no I/O.
++ * The network fetch lives in scripts/fetch-shorelines.ts so this logic can be tested with fixtures.
++ *
++ * OpenStreetMap's natural=coastline rule: the way is directed so that LAND is on the left and WATER
++ * on the right. That is exactly the BeachShoreline convention (sea on the right of travel), so the
++ * direction of the data is kept as it is and the sea side never has to be guessed.
++ *
++ * Data is (c) OpenStreetMap contributors, ODbL. It is a mapped coastline, not a survey.
++ */
++
++export interface OverpassWay {
++  type?: string;
++  id?: number;
++  tags?: Record<string, string>;
++  geometry?: { lat: number; lon: number }[];
++}
++
++export const OSM_ATTRIBUTION = '© OpenStreetMap contributors (ODbL, openstreetmap.org/copyright)';
++export const OSM_SUMMARY =
++  'Follows the mapped OpenStreetMap coastline near the beach reference point. Community-mapped data, not a survey; the zone band drawn along it is an illustrative width.';
++
++export interface PickOptions {
++  /** Reject the coastline if the nearest mapped point is further than this from the reference point. */
++  maxDistanceKm?: number;
++  /** Half length of the extracted window, km. */
++  halfLengthKm?: number;
++  /** Reject a result shorter than this, km (stubs and tiny islands are not a beach shoreline). */
++  minLengthKm?: number;
++}
++
++export interface PickedShoreline {
++  points: Position[];
++  wayIds: number[];
++  /** Distance from the reference point to the nearest mapped coastline vertex, km. */
++  nearestKm: number;
++}
++
++const key = (p: Position) => `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
++
++function toLine(way: OverpassWay): Position[] | null {
++  if (way.tags?.natural !== 'coastline' || !Array.isArray(way.geometry) || way.geometry.length < 2) return null;
++  const line: Position[] = [];
++  for (const node of way.geometry) {
++    if (typeof node?.lat !== 'number' || typeof node?.lon !== 'number' || !Number.isFinite(node.lat) || !Number.isFinite(node.lon)) return null;
++    line.push([node.lon, node.lat]);
++  }
++  return line;
++}
++
++interface Chain {
++  points: Position[];
++  wayIds: number[];
++}
++
++/** Joins ways that continue each other (end of one equals start of the next), keeping direction. */
++export function joinWays(ways: readonly OverpassWay[]): Chain[] {
++  const lines = ways
++    .map((way) => ({ id: typeof way.id === 'number' ? way.id : -1, line: toLine(way) }))
++    .filter((w): w is { id: number; line: Position[] } => w.line !== null);
++  const byStart = new Map<string, number>();
++  lines.forEach((w, i) => byStart.set(key(w.line[0]), i));
++  const hasPredecessor = new Set<number>();
++  lines.forEach((w) => {
++    const next = byStart.get(key(w.line[w.line.length - 1]));
++    if (next !== undefined) hasPredecessor.add(next);
++  });
++
++  const used = new Set<number>();
++  const chains: Chain[] = [];
++  const build = (startIndex: number) => {
++    const points: Position[] = [];
++    const wayIds: number[] = [];
++    let i: number | undefined = startIndex;
++    while (i !== undefined && !used.has(i)) {
++      used.add(i);
++      const { id, line } = lines[i];
++      points.push(...(points.length === 0 ? line : line.slice(1)));
++      wayIds.push(id);
++      i = byStart.get(key(line[line.length - 1]));
++    }
++    chains.push({ points, wayIds });
++  };
++  lines.forEach((_, i) => {
++    if (!hasPredecessor.has(i)) build(i);
++  });
++  lines.forEach((_, i) => {
++    if (!used.has(i)) build(i); // closed loops (islands) and anything left over
++  });
++  return chains;
++}
++
++function cumulative(points: readonly Position[]): number[] {
++  const out = [0];
++  for (let i = 1; i < points.length; i += 1) {
++    out.push(out[i - 1] + distanceKm(points[i - 1][1], points[i - 1][0], points[i][1], points[i][0]));
++  }
++  return out;
++}
++
++/** Sub-line between two distances along `points`, with interpolated end points. */
++function windowOf(points: readonly Position[], fromKm: number, toKm: number): Position[] {
++  const cum = cumulative(points);
++  const out: Position[] = [pointAtDistance(points, fromKm)];
++  for (let i = 0; i < points.length; i += 1) {
++    if (cum[i] > fromKm + 1e-9 && cum[i] < toKm - 1e-9) out.push([points[i][0], points[i][1]]);
++  }
++  out.push(pointAtDistance(points, toKm));
++  return out;
++}
++
++/**
++ * Picks the coastline nearest the reference point and cuts a window of it. Returns null when no
++ * coastline is mapped close enough, so a beach with no defensible coast gets no OSM geometry.
++ */
++export function pickShorelineFromOverpass(
++  ways: readonly OverpassWay[],
++  refLat: number,
++  refLng: number,
++  options: PickOptions = {},
++): PickedShoreline | null {
++  const maxDistanceKm = options.maxDistanceKm ?? 1.5;
++  const halfLengthKm = options.halfLengthKm ?? 0.6;
++  const minLengthKm = options.minLengthKm ?? 0.5;
++
++  let best: { chain: Chain; nearestKm: number; cumAt: number } | null = null;
++  for (const chain of joinWays(ways)) {
++    const cum = cumulative(chain.points);
++    chain.points.forEach((p, i) => {
++      const d = distanceKm(refLat, refLng, p[1], p[0]);
++      if (!best || d < best.nearestKm) best = { chain, nearestKm: d, cumAt: cum[i] };
++    });
++  }
++  const found = best as { chain: Chain; nearestKm: number; cumAt: number } | null;
++  if (!found || found.nearestKm > maxDistanceKm) return null;
++
++  const total = polylineLengthKm(found.chain.points);
++  const from = Math.max(0, found.cumAt - halfLengthKm);
++  const to = Math.min(total, found.cumAt + halfLengthKm);
++  const points = windowOf(found.chain.points, from, to);
++  if (points.length < 2 || polylineLengthKm(points) < minLengthKm) return null;
++  return { points, wayIds: found.chain.wayIds, nearestKm: found.nearestKm };
++}
++
++export function overpassQuery(lat: number, lng: number, radiusM = 1500): string {
++  return `[out:json][timeout:25];way["natural"="coastline"](around:${Math.round(radiusM)},${lat.toFixed(6)},${lng.toFixed(6)});out geom;`;
++}
++
++export function toBeachShoreline(beachId: string, picked: PickedShoreline, retrievedAt: string): BeachShoreline {
++  return {
++    beachId,
++    points: picked.points.map((p) => [Math.round(p[0] * 1e6) / 1e6, Math.round(p[1] * 1e6) / 1e6] as Position),
++    source: 'osm-coastline',
++    accuracy: 'derived-from-osm',
++    summary: OSM_SUMMARY,
++    attribution: OSM_ATTRIBUTION,
++    retrievedAt,
++  };
++}
++
++const GENERATED_MARK_START = '// <generated-json>';
++const GENERATED_MARK_END = '// </generated-json>';
++
++/** Source text for shared/geo/shorelines.generated.ts. The data sits between markers so it can be read back. */
++export function renderGeneratedShorelines(entries: Record<string, BeachShoreline>, missing: readonly string[], generatedAt: string): string {
++  return `import type { BeachShoreline } from './shoreline.js';
++
++/**
++ * OpenStreetMap-derived shorelines. GENERATED by scripts/fetch-shorelines.ts on ${generatedAt}.
++ * Do not edit by hand. Re-run the script to refresh.
++ *
++ * Data is (c) OpenStreetMap contributors, available under the Open Database Licence (ODbL,
++ * https://www.openstreetmap.org/copyright). Keep the attribution. Check whether the licence's
++ * share-alike terms apply to how you publish this derived data.
++ *
++ * Beaches with no mapped coastline close enough to the reference point (they keep the illustrative
++ * line): ${missing.length === 0 ? 'none' : missing.join(', ')}
++ */
++export const GENERATED_SHORELINES: Readonly<Record<string, BeachShoreline>> = ${GENERATED_MARK_START}
++${JSON.stringify(entries, null, 2)}
++${GENERATED_MARK_END}
++;
++`;
++}
++
++export function readGeneratedShorelines(source: string): Record<string, BeachShoreline> {
++  const a = source.indexOf(GENERATED_MARK_START);
++  const b = source.indexOf(GENERATED_MARK_END);
++  if (a < 0 || b < 0) throw new Error('Generated shoreline markers not found');
++  return JSON.parse(source.slice(a + GENERATED_MARK_START.length, b)) as Record<string, BeachShoreline>;
++}
+diff --git a/shared/geo/shoreline.ts b/shared/geo/shoreline.ts
+new file mode 100644
+index 0000000..fef7174
+--- /dev/null
++++ b/shared/geo/shoreline.ts
+@@ -0,0 +1,319 @@
++import { getBeach } from './beaches.js';
++import { bearingDeg, destinationPoint, distanceKm, seawardBearing } from './coast.js';
++import { GENERATED_SHORELINES } from './shorelines.generated.js';
++
++/**
++ * Shoreline geometry for the zone map. Pure functions, no I/O.
++ *
++ * A shoreline is an ordered polyline [longitude, latitude] along one beach. CONVENTION: travelling
++ * along the points in order, the sea is on the RIGHT-hand side (this matches OpenStreetMap's
++ * natural=coastline rule: land on the left, water on the right). Zone sections are cut from this line
++ * and offset to the seaward (right) and landward (left) side, so every section follows the coast.
++ *
++ * WHERE A SHORELINE COMES FROM, and how far it can be trusted:
++ *   osm-coastline       : taken from OpenStreetMap coastline data by `npx tsx scripts/fetch-shorelines.ts`
++ *                         (ODbL, attribution required). Follows the mapped coast but is community
++ *                         data, not a survey, and the beach/surf-zone band drawn from it is still an
++ *                         illustrative width.
++ *   approximate-bearing : a short straight line through the beach's registry reference point,
++ *                         perpendicular to a hand-estimated seaward bearing. ILLUSTRATIVE ONLY. The
++ *                         reference point can be several hundred metres from the real waterline, so
++ *                         overlays drawn from it may not sit exactly on the beach.
++ * Nothing here is a surveyed or authority-approved boundary, and the UI must say so.
++ */
++
++export type ShorelineSource = 'osm-coastline' | 'approximate-bearing';
++export type ShorelineAccuracy = 'derived-from-osm' | 'illustrative';
++export type Position = [number, number]; // [longitude, latitude]
++
++export interface BeachShoreline {
++  beachId: string;
++  /** Ordered along the shore with the sea on the right-hand side. */
++  points: Position[];
++  source: ShorelineSource;
++  accuracy: ShorelineAccuracy;
++  /** One plain-language sentence about the basis of this geometry. */
++  summary: string;
++  /** Required for OpenStreetMap-derived data. */
++  attribution?: string;
++  retrievedAt?: string;
++}
++
++/** Width of the drawn band either side of the shoreline, in metres. Illustrative, not surveyed. */
++export const BAND = { landwardM: 40, seawardM: 110 } as const;
++/** Half the length of an approximate shoreline, in km (so 1.0 km in total). */
++export const APPROX_HALF_LENGTH_KM = 0.5;
++export const APPROX_STEP_KM = 0.1;
++export const SECTION_COUNT = 4;
++export const SECTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
++
++export const APPROXIMATE_SHORELINE_SUMMARY =
++  'Illustrative: a straight reference line through the beach reference point, perpendicular to an estimated seaward direction. It is not a surveyed coastline and may not sit exactly on the real shore.';
++
++const toKm = (m: number) => m / 1000;
++
++/** Straight, illustrative shoreline through the registry point, or undefined when no bearing is known. */
++export function approximateShoreline(beachId: string): BeachShoreline | undefined {
++  const beach = getBeach(beachId);
++  const seaward = seawardBearing(beachId);
++  if (!beach || seaward === undefined) return undefined;
++  // Heading along the shore such that the sea (seaward bearing) is on the right-hand side.
++  const heading = (seaward + 270) % 360;
++  const start = destinationPoint(beach.lat, beach.lng, (heading + 180) % 360, APPROX_HALF_LENGTH_KM);
++  const steps = Math.round((APPROX_HALF_LENGTH_KM * 2) / APPROX_STEP_KM);
++  const points: Position[] = [];
++  for (let i = 0; i <= steps; i += 1) {
++    const p = destinationPoint(start.latitude, start.longitude, heading, i * APPROX_STEP_KM);
++    points.push([p.longitude, p.latitude]);
++  }
++  return { beachId, points, source: 'approximate-bearing', accuracy: 'illustrative', summary: APPROXIMATE_SHORELINE_SUMMARY };
++}
++
++export type ShorelineLookup = (beachId: string) => BeachShoreline | undefined;
++
++function usableShoreline(candidate: BeachShoreline | undefined, beachId: string): candidate is BeachShoreline {
++  return (
++    candidate !== undefined &&
++    candidate.beachId === beachId &&
++    Array.isArray(candidate.points) &&
++    candidate.points.length >= 2 &&
++    candidate.points.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
++  );
++}
++
++/**
++ * The best available shoreline for a beach: OpenStreetMap-derived data if it has been generated,
++ * otherwise the illustrative straight line, otherwise undefined (no geometry is invented).
++ */
++export const getShoreline: ShorelineLookup = (beachId) => {
++  const generated = Object.prototype.hasOwnProperty.call(GENERATED_SHORELINES, beachId) ? GENERATED_SHORELINES[beachId] : undefined;
++  if (usableShoreline(generated, beachId)) return generated;
++  return approximateShoreline(beachId);
++};
++
++// ---------------------------------------------------------------------------------------------
++// Polyline helpers
++// ---------------------------------------------------------------------------------------------
++
++export function polylineLengthKm(points: readonly Position[]): number {
++  let total = 0;
++  for (let i = 1; i < points.length; i += 1) {
++    total += distanceKm(points[i - 1][1], points[i - 1][0], points[i][1], points[i][0]);
++  }
++  return total;
++}
++
++/** Point `km` along the polyline, interpolated linearly in longitude/latitude. */
++export function pointAtDistance(points: readonly Position[], km: number): Position {
++  if (km <= 0) return [points[0][0], points[0][1]];
++  let walked = 0;
++  for (let i = 1; i < points.length; i += 1) {
++    const seg = distanceKm(points[i - 1][1], points[i - 1][0], points[i][1], points[i][0]);
++    if (walked + seg >= km && seg > 0) {
++      const t = (km - walked) / seg;
++      return [points[i - 1][0] + (points[i][0] - points[i - 1][0]) * t, points[i - 1][1] + (points[i][1] - points[i - 1][1]) * t];
++    }
++    walked += seg;
++  }
++  const last = points[points.length - 1];
++  return [last[0], last[1]];
++}
++
++/**
++ * Inserts a vertex at each cut distance (km, strictly between 0 and the line length, ascending) and
++ * returns the new line plus the vertex index of every cut. A cut that falls on an existing vertex
++ * reuses it, so no zero-length segments are created.
++ */
++function insertVertices(points: readonly Position[], cutsKm: readonly number[]): { line: Position[]; indexes: number[] } {
++  const EPS = 1e-9;
++  const line: Position[] = [[points[0][0], points[0][1]]];
++  const indexes: number[] = [];
++  let walked = 0;
++  let c = 0;
++  for (let i = 1; i < points.length; i += 1) {
++    const seg = distanceKm(points[i - 1][1], points[i - 1][0], points[i][1], points[i][0]);
++    while (c < cutsKm.length && cutsKm[c] < walked + seg - EPS) {
++      if (cutsKm[c] > walked + EPS) {
++        const t = (cutsKm[c] - walked) / seg;
++        line.push([points[i - 1][0] + (points[i][0] - points[i - 1][0]) * t, points[i - 1][1] + (points[i][1] - points[i - 1][1]) * t]);
++      }
++      indexes.push(line.length - 1);
++      c += 1;
++    }
++    line.push([points[i][0], points[i][1]]);
++    while (c < cutsKm.length && Math.abs(cutsKm[c] - (walked + seg)) <= EPS) {
++      indexes.push(line.length - 1);
++      c += 1;
++    }
++    walked += seg;
++  }
++  return { line, indexes };
++}
++
++/** Compass heading of the shoreline at vertex `i`, using the mean of the adjoining segment directions. */
++function headingAt(line: readonly Position[], i: number): number {
++  const seg = (a: number, b: number) => bearingDeg(line[a][1], line[a][0], line[b][1], line[b][0]);
++  const rad = (d: number) => (d * Math.PI) / 180;
++  if (i === 0) return seg(0, 1);
++  if (i === line.length - 1) return seg(i - 1, i);
++  const a = seg(i - 1, i);
++  const b = seg(i, i + 1);
++  const x = Math.cos(rad(a)) + Math.cos(rad(b));
++  const y = Math.sin(rad(a)) + Math.sin(rad(b));
++  if (Math.abs(x) < 1e-9 && Math.abs(y) < 1e-9) return a;
++  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
++}
++
++function offsetPoint(line: readonly Position[], i: number, side: 'sea' | 'land', metres: number): Position {
++  const heading = headingAt(line, i);
++  const bearing = (heading + (side === 'sea' ? 90 : 270)) % 360;
++  const p = destinationPoint(line[i][1], line[i][0], bearing, toKm(metres));
++  return [p.longitude, p.latitude];
++}
++
++// ---------------------------------------------------------------------------------------------
++// Ring checks
++// ---------------------------------------------------------------------------------------------
++
++function orient(a: Position, b: Position, c: Position): number {
++  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
++}
++
++function segmentsCross(p1: Position, p2: Position, p3: Position, p4: Position): boolean {
++  const d1 = orient(p3, p4, p1);
++  const d2 = orient(p3, p4, p2);
++  const d3 = orient(p1, p2, p3);
++  const d4 = orient(p1, p2, p4);
++  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
++}
++
++/** True when a closed ring has no crossing edges. Adjacent edges that merely touch are fine. */
++export function ringIsSimple(ring: readonly Position[]): boolean {
++  const n = ring.length - 1; // last point repeats the first
++  if (n < 3) return false;
++  for (let i = 0; i < n; i += 1) {
++    for (let j = i + 1; j < n; j += 1) {
++      if (j === i + 1 || (i === 0 && j === n - 1)) continue;
++      if (segmentsCross(ring[i], ring[i + 1], ring[j], ring[j + 1])) return false;
++    }
++  }
++  return true;
++}
++
++export function pointInRing(point: Position, ring: readonly Position[]): boolean {
++  let inside = false;
++  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
++    const [xi, yi] = ring[i];
++    const [xj, yj] = ring[j];
++    if (yi > point[1] !== yj > point[1] && point[0] < ((xj - xi) * (point[1] - yi)) / (yj - yi) + xi) inside = !inside;
++  }
++  return inside;
++}
++
++/** Area-weighted centre of a closed ring, so labels sit in the middle of a zone whatever its vertex spacing. */
++export function ringCentre(ring: readonly Position[]): Position {
++  let area = 0;
++  let cx = 0;
++  let cy = 0;
++  for (let i = 0; i < ring.length - 1; i += 1) {
++    const [x0, y0] = ring[i];
++    const [x1, y1] = ring[i + 1];
++    const cross = x0 * y1 - x1 * y0;
++    area += cross;
++    cx += (x0 + x1) * cross;
++    cy += (y0 + y1) * cross;
++  }
++  if (Math.abs(area) < 1e-18) {
++    const pts = ring.slice(0, -1);
++    return [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
++  }
++  return [cx / (3 * area), cy / (3 * area)];
++}
++
++export type Bounds = [[number, number], [number, number]]; // [[south, west], [north, east]]
++
++export function boundsOfRings(rings: readonly (readonly Position[])[]): Bounds | null {
++  let south = Infinity;
++  let west = Infinity;
++  let north = -Infinity;
++  let east = -Infinity;
++  for (const ring of rings) {
++    for (const [lng, lat] of ring) {
++      south = Math.min(south, lat);
++      north = Math.max(north, lat);
++      west = Math.min(west, lng);
++      east = Math.max(east, lng);
++    }
++  }
++  return Number.isFinite(south) ? [[south, west], [north, east]] : null;
++}
++
++// ---------------------------------------------------------------------------------------------
++// Bands and sections
++// ---------------------------------------------------------------------------------------------
++
++export interface ShorelineSection {
++  letter: string;
++  /** Closed ring [lng, lat], elongated along the shore. Adjacent sections share an exact edge. */
++  ring: Position[];
++  /** Length of this section of shore, km. */
++  lengthKm: number;
++}
++
++function ringFrom(sea: readonly Position[], land: readonly Position[], from: number, to: number): Position[] {
++  const ring: Position[] = [];
++  for (let i = from; i <= to; i += 1) ring.push(sea[i]);
++  for (let i = to; i >= from; i -= 1) ring.push(land[i]);
++  ring.push(ring[0]);
++  return ring;
++}
++
++/**
++ * The whole shoreline as ONE band (used for the beach-wide indicator). Returns null if the band
++ * would cross itself (too sharp a bend for this width): invalid geometry is dropped, never repaired.
++ */
++export function wholeBand(points: readonly Position[], band: { landwardM: number; seawardM: number } = BAND): Position[] | null {
++  if (points.length < 2) return null;
++  const line = points.map((p) => [p[0], p[1]] as Position);
++  const sea = line.map((_, i) => offsetPoint(line, i, 'sea', band.seawardM));
++  const land = line.map((_, i) => offsetPoint(line, i, 'land', band.landwardM));
++  const ring = ringFrom(sea, land, 0, line.length - 1);
++  return ringIsSimple(ring) ? ring : null;
++}
++
++/**
++ * Cuts the shoreline into `count` contiguous sections of equal length and returns one elongated band
++ * per section, lettered A, B, C... in shore order. Offsets are computed once on the whole line, so
++ * neighbouring sections share an identical boundary edge and never overlap or leave gaps. A section
++ * whose ring would cross itself is dropped.
++ */
++export function shorelineSections(
++  points: readonly Position[],
++  count: number = SECTION_COUNT,
++  band: { landwardM: number; seawardM: number } = BAND,
++): ShorelineSection[] {
++  if (points.length < 2 || count < 1 || count > SECTION_LETTERS.length) return [];
++  const total = polylineLengthKm(points);
++  if (!(total > 0)) return [];
++  const cuts = Array.from({ length: count + 1 }, (_, k) => (total * k) / count);
++  const { line, indexes } = insertVertices(points, cuts.slice(1, -1));
++  const bounds = [0, ...indexes, line.length - 1];
++  const sea = line.map((_, i) => offsetPoint(line, i, 'sea', band.seawardM));
++  const land = line.map((_, i) => offsetPoint(line, i, 'land', band.landwardM));
++  const sections: ShorelineSection[] = [];
++  for (let k = 0; k < count; k += 1) {
++    const from = bounds[k];
++    const to = bounds[k + 1];
++    if (to <= from) continue;
++    const ring = ringFrom(sea, land, from, to);
++    if (!ringIsSimple(ring)) continue;
++    sections.push({ letter: SECTION_LETTERS[k], ring, lengthKm: polylineLengthKm(line.slice(from, to + 1)) });
++  }
++  return sections;
++}
++
++/** Bounds of the drawn band for a shoreline, used to fit the map to the beach. */
++export function shorelineBounds(points: readonly Position[], band: { landwardM: number; seawardM: number } = BAND): Bounds | null {
++  const ring = wholeBand(points, band);
++  return ring ? boundsOfRings([ring]) : boundsOfRings([points as Position[]]);
++}
+diff --git a/shared/geo/shorelines.generated.ts b/shared/geo/shorelines.generated.ts
+new file mode 100644
+index 0000000..5d8eb64
+--- /dev/null
++++ b/shared/geo/shorelines.generated.ts
+@@ -0,0 +1,14 @@
++import type { BeachShoreline } from './shoreline.js';
++
++/**
++ * OpenStreetMap-derived shorelines, one per beach where a coastline could be found.
++ *
++ * THIS FILE IS EMPTY ON PURPOSE until `npx tsx scripts/fetch-shorelines.ts` is run with network
++ * access. It is overwritten by that script. While it is empty, every beach uses the illustrative
++ * straight line from shared/geo/shoreline.ts and the map says so.
++ *
++ * When populated: the data is (c) OpenStreetMap contributors, available under the Open Database
++ * Licence (ODbL, https://www.openstreetmap.org/copyright). Keep the attribution, and check whether
++ * the licence's share-alike terms apply to how you publish this derived data.
++ */
++export const GENERATED_SHORELINES: Readonly<Record<string, BeachShoreline>> = {};
+diff --git a/shared/geo/zones.ts b/shared/geo/zones.ts
+index 15e30e5..6a83788 100644
+--- a/shared/geo/zones.ts
++++ b/shared/geo/zones.ts
+@@ -1,5 +1,14 @@
+ import { BEACHES, getBeach } from './beaches.js';
+-import { seawardBearing, shoreRectangle } from './coast.js';
++import { seawardBearing } from './coast.js';
++import {
++  BAND,
++  getShoreline,
++  shorelineSections,
++  wholeBand,
++  type ShorelineAccuracy,
++  type ShorelineLookup,
++  type ShorelineSource,
++} from './shoreline.js';
+ 
+ /**
+  * Shared beach-zone model. One record shape feeds both the visitor map and the authority map, so
+@@ -18,6 +27,9 @@ import { seawardBearing, shoreRectangle } from './coast.js';
+  * - Simulated zones, including simulated green ones, are always labelled SIMULATED and are never
+  *   presented as live information.
+  * - Zone geometry that fails validation is dropped, not repaired or guessed.
++ * - Every zone records HOW its outline was made (`geometryBasis`). Outlines are cut from a shoreline
++ *   line (shared/geo/shoreline.ts) and are illustrative unless that line came from mapped coastline
++ *   data; none is a surveyed or authority-approved boundary.
+  */
+ 
+ export type ZoneClassification = 'low' | 'moderate' | 'high' | 'unknown';
+@@ -34,10 +46,29 @@ export interface ZoneMultiPolygon {
+   coordinates: Position[][][];
+ }
+ 
++/** How a zone outline was produced. Shown in the zone details so nobody mistakes it for a survey. */
++export interface GeometryBasis {
++  source: ShorelineSource;
++  accuracy: ShorelineAccuracy;
++  summary: string;
++  attribution?: string;
++}
++
++/** Sample readings on a SIMULATED zone. Display only: demonstration colours are not computed from them. */
++export interface SampleReadings {
++  waveHeightM: number;
++  wavePeriodSeconds: number;
++  waveDirectionDegrees: number;
++}
++
+ export interface BeachZone {
+   id: string;
+   beachId: string;
+   name: string;
++  /** Section letter along the shore (A, B, C, D) for sectioned zones. */
++  section?: string;
++  geometryBasis?: GeometryBasis;
++  sampleReadings?: SampleReadings;
+   geometry: ZonePolygon | ZoneMultiPolygon;
+   classification: ZoneClassification;
+   source: ZoneSource;
+@@ -171,14 +202,20 @@ export const VERIFIED_ZONES: readonly BeachZone[] = [];
+ 
+ const SIM_NOTE = 'Illustrative demonstration overlay. It is not a surveyed boundary or an assessment.';
+ 
+-type SimPlan = { classification: ZoneClassification; label: string; reason: string };
++type SimPlan = {
++  classification: ZoneClassification;
++  /** Short name used in lists and on the map. */
++  short: string;
++  reason: string;
++  sample?: { waveHeightM: number; wavePeriodSeconds: number };
++};
+ 
+ /** The four demonstration classifications. Order is rotated per beach so maps do not look cloned. */
+ const SIM_PLANS: readonly SimPlan[] = [
+-  { classification: 'low', label: 'Sample Zone (lower assessed risk)', reason: 'Illustrative sample: lower-risk zone demo.' },
+-  { classification: 'moderate', label: 'Sample Zone (caution)', reason: 'Illustrative sample: moderate wave activity demo.' },
+-  { classification: 'high', label: 'Sample Zone (high risk)', reason: 'Illustrative sample: rip current indicator demo.' },
+-  { classification: 'unknown', label: 'Sample Zone (unassessed)', reason: 'Illustrative sample: unassessed zone demo. Evidence unknown.' },
++  { classification: 'low', short: 'sample: lower risk', reason: 'Illustrative sample: lower-risk zone demo.', sample: { waveHeightM: 0.6, wavePeriodSeconds: 6 } },
++  { classification: 'moderate', short: 'sample: caution', reason: 'Illustrative sample: moderate wave activity demo.', sample: { waveHeightM: 1.4, wavePeriodSeconds: 8 } },
++  { classification: 'high', short: 'sample: high risk', reason: 'Illustrative sample: rip current indicator demo.', sample: { waveHeightM: 2.2, wavePeriodSeconds: 9 } },
++  { classification: 'unknown', short: 'sample: unassessed', reason: 'Illustrative sample: unassessed zone demo. Evidence unknown.' },
+ ];
+ 
+ function hashId(id: string): number {
+@@ -187,38 +224,47 @@ function hashId(id: string): number {
+   return h;
+ }
+ 
++function basisOf(shoreline: { source: ShorelineSource; accuracy: ShorelineAccuracy; summary: string; attribution?: string }): GeometryBasis {
++  const basis: GeometryBasis = { source: shoreline.source, accuracy: shoreline.accuracy, summary: shoreline.summary };
++  if (shoreline.attribution) basis.attribution = shoreline.attribution;
++  return basis;
++}
++
+ /**
+- * Four illustrative rectangles laid out along the shore of one beach, oriented with the beach's
+- * seaward bearing. A beach without a known bearing gets none: nothing is positioned by guesswork.
+- * No boundary here is surveyed.
++ * Four contiguous, elongated demonstration sections (A to D) cut from the beach's shoreline line, so
++ * they run along the coast like the sections of a beach-safety map. A beach with no shoreline (no
++ * bearing and no mapped coastline) gets none: nothing is positioned by guesswork. Their outlines are
++ * illustrative unless the shoreline came from mapped coastline data, and are never surveyed.
+  */
+-export function buildSimulatedZones(beachId: string): BeachZone[] {
++export function buildSimulatedZones(beachId: string, lookup: ShorelineLookup = getShoreline): BeachZone[] {
+   const beach = getBeach(beachId);
+-  const bearing = seawardBearing(beachId);
+-  if (!beach || bearing === undefined) return [];
++  const shoreline = lookup(beachId);
++  if (!beach || !shoreline) return [];
+   const rotation = hashId(beachId) % SIM_PLANS.length;
+-  const slots = [-0.42, -0.14, 0.14, 0.42]; // km along the shore
+-  return slots.map((alongKm, index) => {
++  const bearing = seawardBearing(beachId);
++  return shorelineSections(shoreline.points).map((section, index) => {
+     const plan = SIM_PLANS[(index + rotation) % SIM_PLANS.length];
+-    return {
++    const zone: BeachZone = {
+       id: `sim-zone-${beachId}-${index + 1}`,
+       beachId,
+-      name: `${plan.label} ${String.fromCharCode(65 + index)}`,
+-      geometry: {
+-        type: 'Polygon' as const,
+-        coordinates: shoreRectangle(beach.lat, beach.lng, bearing, {
+-          alongKm,
+-          seawardKm: 0.12,
+-          halfAlongKm: 0.125,
+-          halfAcrossKm: 0.2,
+-        }),
+-      },
++      name: `Zone ${section.letter} · ${plan.short}`,
++      section: section.letter,
++      geometry: { type: 'Polygon', coordinates: [section.ring] },
++      geometryBasis: basisOf(shoreline),
+       classification: plan.classification,
+-      source: 'simulated' as const,
++      source: 'simulated',
+       reason: plan.reason,
+       advisory: SIM_NOTE,
+       active: true,
+     };
++    if (plan.sample) {
++      zone.sampleReadings = {
++        waveHeightM: plan.sample.waveHeightM,
++        wavePeriodSeconds: plan.sample.wavePeriodSeconds,
++        waveDirectionDegrees: bearing === undefined ? 0 : Math.round(bearing / 5) * 5,
++      };
++    }
++    return zone;
+   });
+ }
+ 
+@@ -237,29 +283,34 @@ export interface LiveIndicatorInput {
+ }
+ 
+ /**
+- * One beach-area indicator zone computed from a real marine forecast. It covers the whole beach
+- * area, NOT a surveyed sub-zone, and says so. Returns null when the beach has no known bearing, so
+- * nothing is placed by guesswork. A gray (insufficient evidence) input stays gray.
++ * One beach-wide indicator zone computed from a real marine forecast. It is drawn as a single band
++ * along the whole shoreline, NOT as separate sections, because the forecast has no spatial
++ * resolution within a beach. Returns null when the beach has no shoreline, so nothing is placed by
++ * guesswork. A gray (insufficient evidence) input stays gray.
+  */
+-export function buildLiveIndicatorZone(beachId: string, input: LiveIndicatorInput): BeachZone | null {
++export function buildLiveIndicatorZone(
++  beachId: string,
++  input: LiveIndicatorInput,
++  lookup: ShorelineLookup = getShoreline,
++): BeachZone | null {
+   const beach = getBeach(beachId);
+-  const bearing = seawardBearing(beachId);
+-  if (!beach || bearing === undefined) return null;
++  const shoreline = lookup(beachId);
++  if (!beach || !shoreline) return null;
++  const ring = wholeBand(shoreline.points, BAND);
++  if (!ring) return null;
+   const classification: ZoneClassification =
+     input.level === 'red' ? 'high' : input.level === 'orange' ? 'moderate' : input.level === 'green' ? 'low' : 'unknown';
+   return {
+     id: `live-model-${beachId}`,
+     beachId,
+-    name: 'Beach-area sea-state indicator',
+-    geometry: {
+-      type: 'Polygon',
+-      coordinates: shoreRectangle(beach.lat, beach.lng, bearing, { alongKm: 0, seawardKm: 0.3, halfAlongKm: 0.9, halfAcrossKm: 0.45 }),
+-    },
++    name: 'Beach-wide sea-state indicator',
++    geometry: { type: 'Polygon', coordinates: [ring] },
++    geometryBasis: basisOf(shoreline),
+     classification,
+     source: 'live-model',
+     reason: input.reasons.join(' '),
+     advisory:
+-      'Computed from a modelled marine forecast for the surrounding sea area. It covers the whole beach area, is not a surveyed zone, cannot see rip currents or local hazards, and is not a safety assessment.',
++      'Computed from a modelled marine forecast for the surrounding sea area. It covers the whole beach, is not a surveyed zone, cannot see rip currents or local hazards, and is not a safety assessment. The forecast has no detail within a beach, so the beach is not divided into sections here.',
+     sourceName: 'Open-Meteo Marine (modelled forecast)',
+     updatedAt: input.modelTime ?? undefined,
+     active: true,
+diff --git a/src/features/map/BeachMap.tsx b/src/features/map/BeachMap.tsx
+index 5292db2..c11b53c 100644
+--- a/src/features/map/BeachMap.tsx
++++ b/src/features/map/BeachMap.tsx
+@@ -1,8 +1,9 @@
+-import { useEffect, useRef, useState } from 'react';
++import { useCallback, useEffect, useRef, useState } from 'react';
+ import L from 'leaflet';
+ import 'leaflet/dist/leaflet.css';
+ import { DataBadge } from '../../components/ui/DataBadge';
+ import type { Beach } from '../../../shared/geo/beaches';
++import type { MapGeometryInfo } from '../../../shared/geo/mapModel';
+ import {
+   ZONE_LEVEL_COLOR,
+   ZONE_LEVEL_LABEL,
+@@ -10,10 +11,23 @@ import {
+   type BeachZone,
+ } from '../../../shared/geo/zones';
+ import type { MapStatus, SimulatedIncident } from '../../types/monitoring';
++import {
++  FIT_MAX_ZOOM,
++  MAP_MAX_ZOOM,
++  MAP_MIN_ZOOM,
++  TILE_ERRORS_BEFORE_FALLBACK,
++  attributionFor,
++  fallbackAfterFailure,
++  getBasemaps,
++  type BasemapId,
++} from './basemaps';
++import { zoneLabelParts, zoneLabelPoint } from './zoneLabels';
+ 
+ interface BeachMapProps {
+   beach: Beach;
+   zones: readonly BeachZone[];
++  /** Outline basis and fit bounds for this beach, from the shared map model. */
++  geometry: MapGeometryInfo;
+   selectedZoneId: string | null;
+   onSelectZone: (id: string | null) => void;
+   /** Simulated incident markers (authority map in demonstration mode only). */
+@@ -24,8 +38,11 @@ interface BeachMapProps {
+   showLayerBar?: boolean;
+ }
+ 
+-const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+-const TILE_ERRORS_BEFORE_UNAVAILABLE = 4;
++const BASEMAPS = getBasemaps({
++  VITE_SATELLITE_TILE_URL: import.meta.env.VITE_SATELLITE_TILE_URL as string | undefined,
++  VITE_SATELLITE_ATTRIBUTION: import.meta.env.VITE_SATELLITE_ATTRIBUTION as string | undefined,
++});
++const BASE_IDS: BasemapId[] = ['satellite', 'street'];
+ const STATION_COLOR = '#0b1f33';
+ const SIM_COLOR = '#6d28d9';
+ 
+@@ -51,12 +68,38 @@ function popupContent(rows: { cls: string; text: string }[]): HTMLElement {
+   return root;
+ }
+ 
++/** Zone label drawn on the map: section letter, plain-words status and a SIM tag. Text nodes only. */
++function zoneLabelElement(zone: BeachZone, level: string): HTMLElement {
++  const parts = zoneLabelParts(zone);
++  const root = document.createElement('div');
++  root.className = `ds-zlabel ds-zlabel--${level}`;
++  root.setAttribute('aria-label', parts.ariaLabel);
++  if (parts.id) {
++    const id = document.createElement('span');
++    id.className = 'ds-zlabel__id';
++    id.textContent = parts.id;
++    root.appendChild(id);
++  }
++  const text = document.createElement('span');
++  text.className = 'ds-zlabel__text';
++  text.textContent = parts.status;
++  root.appendChild(text);
++  if (parts.simulated) {
++    const sim = document.createElement('span');
++    sim.className = 'ds-zlabel__sim';
++    sim.textContent = 'SIM';
++    root.appendChild(sim);
++  }
++  return root;
++}
++
+ const fmtLat = (value: number) => `${value.toFixed(4)}° N`;
+ const fmtLng = (value: number) => `${value.toFixed(4)}° E`;
+ 
+ export function BeachMap({
+   beach,
+   zones,
++  geometry,
+   selectedZoneId,
+   onSelectZone,
+   incidents = [],
+@@ -66,17 +109,44 @@ export function BeachMap({
+   const containerRef = useRef<HTMLDivElement | null>(null);
+   const mapRef = useRef<L.Map | null>(null);
+   const layerGroupRef = useRef<L.LayerGroup | null>(null);
++  const tileLayersRef = useRef<Record<BasemapId, L.TileLayer> | null>(null);
+   const statusCallbackRef = useRef<BeachMapProps['onStatusChange']>(undefined);
+   const selectRef = useRef(onSelectZone);
++  const reportRef = useRef<(next: MapStatus) => void>(() => undefined);
+   const [zoomLevel, setZoomLevel] = useState<number>(beach.zoom);
+   const [status, setStatus] = useState<MapStatus>('loading');
++  const [baseId, setBaseId] = useState<BasemapId>('satellite');
++  const [notice, setNotice] = useState<string | null>(null);
++  const baseIdRef = useRef<BasemapId>('satellite');
+   const initialBeachRef = useRef({ lat: beach.lat, lng: beach.lng, zoom: beach.zoom });
+ 
++  // Where "fit to this beach" goes. Held in a ref so the map callbacks never see stale values.
++  const boundsKey = geometry.bounds ? geometry.bounds.flat().join(',') : 'none';
++  const fitTargetRef = useRef({ bounds: geometry.bounds, lat: beach.lat, lng: beach.lng, zoom: beach.zoom });
++  const needsFitRef = useRef(true);
++  const hasFittedRef = useRef(false);
++
+   useEffect(() => {
+     statusCallbackRef.current = onStatusChange;
+     selectRef.current = onSelectZone;
++    fitTargetRef.current = { bounds: geometry.bounds, lat: beach.lat, lng: beach.lng, zoom: beach.zoom };
+   });
+ 
++  /** Zooms to the selected beach: its zone geometry when there is one, otherwise its reference point. */
++  const fitToBeach = useCallback((animate: boolean): boolean => {
++    const map = mapRef.current;
++    if (!map) return false;
++    const size = map.getSize();
++    if (size.x === 0 || size.y === 0) return false; // hidden or not laid out yet: retry on resize
++    const target = fitTargetRef.current;
++    if (target.bounds) {
++      map.fitBounds(L.latLngBounds(target.bounds), { padding: [28, 28], maxZoom: FIT_MAX_ZOOM, animate });
++    } else {
++      map.setView([target.lat, target.lng], target.zoom, { animate });
++    }
++    return true;
++  }, []);
++
+   // Create the Leaflet map once; remove it on unmount (also covers React StrictMode remounts).
+   useEffect(() => {
+     const container = containerRef.current;
+@@ -88,15 +158,12 @@ export function BeachMap({
+       zoom,
+       zoomControl: false,
+       attributionControl: false,
+-      minZoom: 5,
+-      maxZoom: 18,
++      minZoom: MAP_MIN_ZOOM,
++      maxZoom: MAP_MAX_ZOOM,
++      // Fractional zoom steps let a beach fill the map instead of stopping a whole level short.
++      zoomSnap: 0.25,
+     });
+ 
+-    const tiles = L.tileLayer(TILE_URL, {
+-      maxZoom: 19,
+-      attribution: '&copy; OpenStreetMap contributors',
+-    }).addTo(map);
+-
+     // Report only real transitions, so tile events do not cause redundant renders.
+     let reported: MapStatus = 'loading';
+     const report = (next: MapStatus) => {
+@@ -105,24 +172,52 @@ export function BeachMap({
+       setStatus(next);
+       statusCallbackRef.current?.(next);
+     };
++    reportRef.current = report;
+ 
+-    let consecutiveErrors = 0;
+-    tiles.on('tileload', () => {
+-      consecutiveErrors = 0;
+-      report('ready');
+-    });
+-    tiles.on('tileerror', () => {
+-      consecutiveErrors += 1;
+-      if (consecutiveErrors >= TILE_ERRORS_BEFORE_UNAVAILABLE) report('unavailable');
+-    });
++    // One tile layer per basemap. Each counts its own consecutive errors, and only the ACTIVE one can
++    // report the map as ready or trigger the fallback to the street map.
++    const layers = {} as Record<BasemapId, L.TileLayer>;
++    for (const id of BASE_IDS) {
++      const base = BASEMAPS[id];
++      const layer = L.tileLayer(base.url, { maxZoom: MAP_MAX_ZOOM, maxNativeZoom: base.maxNativeZoom });
++      let consecutiveErrors = 0;
++      layer.on('tileload', () => {
++        consecutiveErrors = 0;
++        if (baseIdRef.current === id) report('ready');
++      });
++      layer.on('tileerror', () => {
++        if (baseIdRef.current !== id) return;
++        consecutiveErrors += 1;
++        if (consecutiveErrors < TILE_ERRORS_BEFORE_FALLBACK) return;
++        consecutiveErrors = 0;
++        const fallback = fallbackAfterFailure(id);
++        setNotice(fallback.notice);
++        if (fallback.next) {
++          baseIdRef.current = fallback.next;
++          setBaseId(fallback.next);
++        } else {
++          report('unavailable');
++        }
++      });
++      layers[id] = layer;
++    }
++    tileLayersRef.current = layers;
++    layers[baseIdRef.current].addTo(map);
+ 
+     layerGroupRef.current = L.layerGroup().addTo(map);
+     map.on('zoomend', () => setZoomLevel(map.getZoom()));
+     map.on('click', () => selectRef.current(null));
+     mapRef.current = map;
+ 
+-    // Keep tiles correct when the layout changes size (responsive breakpoints, side panels).
+-    const observer = new ResizeObserver(() => map.invalidateSize());
++    // Keep tiles correct when the layout changes size (responsive breakpoints, side panels), and run a
++    // fit that had to wait for the container to have a size.
++    const observer = new ResizeObserver(() => {
++      map.invalidateSize();
++      if (needsFitRef.current && fitToBeach(false)) {
++        needsFitRef.current = false;
++        hasFittedRef.current = true;
++      }
++    });
+     observer.observe(container);
+ 
+     return () => {
+@@ -130,35 +225,42 @@ export function BeachMap({
+       map.remove();
+       mapRef.current = null;
+       layerGroupRef.current = null;
++      tileLayersRef.current = null;
+     };
+-  }, []);
++  }, [fitToBeach]);
++
++  // Switch the active basemap (user choice or automatic fallback).
++  useEffect(() => {
++    const map = mapRef.current;
++    const layers = tileLayersRef.current;
++    if (!map || !layers) return;
++    baseIdRef.current = baseId;
++    for (const id of BASE_IDS) {
++      if (id === baseId) {
++        if (!map.hasLayer(layers[id])) layers[id].addTo(map);
++      } else if (map.hasLayer(layers[id])) {
++        map.removeLayer(layers[id]);
++      }
++    }
++  }, [baseId]);
+ 
+-  // Recentre when the beach changes.
++  // Fit the map to the selected beach whenever its geometry (or the beach itself) changes. The first fit
++  // is immediate; later ones animate. A fit that cannot run yet is retried when the container is sized.
+   useEffect(() => {
+-    mapRef.current?.flyTo([beach.lat, beach.lng], beach.zoom, { duration: 1.1, easeLinearity: 0.25 });
+-  }, [beach.lat, beach.lng, beach.zoom]);
++    const done = fitToBeach(hasFittedRef.current);
++    needsFitRef.current = !done;
++    if (done) hasFittedRef.current = true;
++  }, [boundsKey, beach.lat, beach.lng, beach.zoom, fitToBeach]);
+ 
+-  // Station marker, zone polygons and (demonstration) incident markers. The layer group is cleared
+-  // first, so overlays of a previous beach or a previous mode can never remain on the map.
++  // Station marker, zone polygons, zone labels and (demonstration) incident markers. The layer group is
++  // cleared first, so overlays of a previous beach or a previous mode can never remain on the map.
+   useEffect(() => {
+     const group = layerGroupRef.current;
+     if (!group) return;
+     group.clearLayers();
+ 
+-    group.addLayer(
+-      L.circle([beach.lat, beach.lng], {
+-        radius: 350,
+-        color: STATION_COLOR,
+-        weight: 1,
+-        opacity: 0.55,
+-        dashArray: '4 6',
+-        fillColor: STATION_COLOR,
+-        fillOpacity: 0.04,
+-        interactive: false,
+-      }),
+-    );
+     const station = L.circleMarker([beach.lat, beach.lng], {
+-      radius: 7,
++      radius: 6,
+       fillColor: STATION_COLOR,
+       fillOpacity: 1,
+       color: '#ffffff',
+@@ -178,17 +280,21 @@ export function BeachMap({
+     );
+     group.addLayer(station);
+ 
++    const satellite = baseId === 'satellite';
+     for (const zone of zones) {
+       const { level } = displayLevel(zone);
+       const color = ZONE_LEVEL_COLOR[level];
+       const selected = zone.id === selectedZoneId;
+       const simulated = zone.source === 'simulated';
+       const polygon = L.polygon(toLatLngs(zone) as L.LatLngExpression[][], {
+-        color,
+-        weight: selected ? 4 : 2,
+-        dashArray: simulated ? '6 4' : undefined,
++        // White outlines read best on imagery; on the light street map the zone colour is used instead.
++        color: satellite ? '#ffffff' : color,
++        weight: selected ? 3.5 : 1.8,
++        opacity: satellite ? 0.95 : 1,
++        dashArray: simulated ? '7 5' : undefined,
+         fillColor: color,
+-        fillOpacity: selected ? 0.4 : 0.22,
++        // Translucent so the beach and shoreline stay visible through the zone.
++        fillOpacity: selected ? 0.55 : 0.38,
+         bubblingMouseEvents: false,
+       });
+       polygon.bindTooltip(`${simulated ? 'SIMULATED · ' : ''}${zone.name} · ${ZONE_LEVEL_LABEL[level]}`, {
+@@ -197,12 +303,16 @@ export function BeachMap({
+       });
+       polygon.on('click', () => selectRef.current(zone.id));
+       group.addLayer(polygon);
++      if (selected) polygon.bringToFront();
+ 
+-      if (simulated) {
++      const point = zoneLabelPoint(zone);
++      if (point) {
+         group.addLayer(
+-          L.tooltip({ permanent: true, direction: 'center', className: 'ds-sim-tip', interactive: false })
+-            .setLatLng(polygon.getBounds().getCenter())
+-            .setContent('SIM'),
++          L.marker(point, {
++            icon: L.divIcon({ className: 'ds-zlabel-wrap', html: zoneLabelElement(zone, level), iconSize: [0, 0] }),
++            interactive: false,
++            keyboard: false,
++          }),
+         );
+       }
+     }
+@@ -227,12 +337,23 @@ export function BeachMap({
+       );
+       group.addLayer(marker);
+     }
+-  }, [beach, zones, selectedZoneId, incidents]);
++  }, [beach, zones, selectedZoneId, incidents, baseId]);
++
++  const chooseBase = (id: BasemapId) => {
++    if (id === baseId) return;
++    setNotice(null);
++    reportRef.current('loading');
++    setBaseId(id);
++  };
+ 
+   const hasSimulated = zones.some((zone) => zone.source === 'simulated');
++  const base = BASEMAPS[baseId];
++  const attribution = attributionFor(base, geometry.source);
++  const zoneLayerText = zones.length === 0 ? 'No verified data' : zones.every((zone) => zone.source === 'live-model') ? 'Live model indicator' : `${zones.length} verified`;
+ 
+   return (
+     <div className="ds-map">
++      <div className="ds-map__stage">
+       <div
+         ref={containerRef}
+         className="ds-map__viewport"
+@@ -243,7 +364,7 @@ export function BeachMap({
+       <div className="ds-map__id">
+         <span className="ds-map__id-name">{beach.name}</span>
+         <span className="ds-map__id-coords">
+-          {fmtLat(beach.lat)} · {fmtLng(beach.lng)} · Z{zoomLevel}
++          {fmtLat(beach.lat)} · {fmtLng(beach.lng)} · Z{Number(zoomLevel.toFixed(1))}
+         </span>
+       </div>
+ 
+@@ -257,12 +378,25 @@ export function BeachMap({
+         <button
+           type="button"
+           className="ds-map__btn ds-map__btn--text"
+-          onClick={() => mapRef.current?.flyTo([beach.lat, beach.lng], beach.zoom)}
+-          aria-label={`Recentre on ${beach.name}`}
+-          title="Recentre on the beach"
++          onClick={() => fitToBeach(true)}
++          aria-label={`Fit the map to ${beach.name}`}
++          title="Fit to the beach"
+         >
+-          Centre
++          Fit
+         </button>
++        {BASE_IDS.map((id) => (
++          <button
++            key={id}
++            type="button"
++            className={id === baseId ? 'ds-map__btn ds-map__btn--text is-active' : 'ds-map__btn ds-map__btn--text'}
++            aria-pressed={id === baseId}
++            aria-label={`${BASEMAPS[id].label} basemap`}
++            title={`${BASEMAPS[id].label} basemap`}
++            onClick={() => chooseBase(id)}
++          >
++            {id === 'satellite' ? 'SAT' : 'MAP'}
++          </button>
++        ))}
+       </div>
+ 
+       {status === 'unavailable' && (
+@@ -275,23 +409,46 @@ export function BeachMap({
+         </div>
+       )}
+ 
++      <div className="ds-map__stack">
++        {notice && status !== 'unavailable' && (
++          <p className="ds-map__notice" role="status">
++            {notice}
++          </p>
++        )}
++        <p className="ds-map__geo" role="note" title={geometry.note}>
++          {geometry.shortNote}
++        </p>
++      </div>
++
+       <p className="ds-map__attr">
+-        ©{' '}
+-        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
+-          OpenStreetMap
+-        </a>{' '}
+-        contributors
++        {attribution.map((part, index) => (
++          <span key={part.text}>
++            {index > 0 ? ' · ' : ''}
++            {part.href ? (
++              <a href={part.href} target="_blank" rel="noopener noreferrer">
++                {part.text}
++              </a>
++            ) : (
++              part.text
++            )}
++          </span>
++        ))}
+       </p>
++      </div>
+ 
+       {showLayerBar && (
+         <div className="ds-map__layers" aria-label="Map layer status">
+           <span className="ds-layer">
+             <span className="ds-layer__k">Basemap</span>
+-            <span>OpenStreetMap</span>
++            <span>{baseId === 'satellite' ? 'Satellite imagery' : 'OpenStreetMap'}</span>
+           </span>
+           <span className="ds-layer">
+             <span className="ds-layer__k">Safety zones</span>
+-            {hasSimulated ? <DataBadge provenance="simulated" /> : <span>{zones.length === 0 ? 'No verified data' : zones.every((zone) => zone.source === 'live-model') ? 'Live model indicator' : `${zones.length} verified`}</span>}
++            {hasSimulated ? <DataBadge provenance="simulated" /> : <span>{zoneLayerText}</span>}
++          </span>
++          <span className="ds-layer">
++            <span className="ds-layer__k">Zone outlines</span>
++            <span>{!geometry.available ? 'None' : geometry.accuracy === 'derived-from-osm' ? 'From mapped coastline' : 'Illustrative'}</span>
+           </span>
+           <span className="ds-layer">
+             <span className="ds-layer__k">Incidents</span>
+diff --git a/src/features/map/BeachZoneMap.tsx b/src/features/map/BeachZoneMap.tsx
+index 67c3d9f..ddf857d 100644
+--- a/src/features/map/BeachZoneMap.tsx
++++ b/src/features/map/BeachZoneMap.tsx
+@@ -1,6 +1,7 @@
+ import { useMemo, useState } from 'react';
+ import type { Beach } from '../../../shared/geo/beaches';
+-import { NO_ZONE_DATA_MESSAGE, buildLiveIndicatorZone, getZonesForBeach, type BeachZone } from '../../../shared/geo/zones';
++import { buildBeachMapModel, type LiveEvidence } from '../../../shared/geo/mapModel';
++import { NO_ZONE_DATA_MESSAGE } from '../../../shared/geo/zones';
+ import { SIMULATED_INCIDENTS } from '../../data/demo';
+ import type { RiskResponse } from '../../tourist/types';
+ import { useResource } from '../../tourist/useResource';
+@@ -13,11 +14,13 @@ import { ZoneDetail, ZoneLegend, ZoneList } from './ZonePanels';
+  * zones from the same shared records (shared/geo/zones.ts) and the same /api/risk assessment, so
+  * the two views cannot disagree.
+  *
+- * Zones come from exactly one of these, never a mixture:
+- *  - demonstration mode ON : SIMULATED illustrative zones (green, orange, red and gray)
+- *  - demonstration mode OFF: verified or authority zones (none exist yet) plus one beach-area
++ * What is drawn is decided by buildBeachMapModel (shared/geo/mapModel.ts), which is tested without a
++ * browser. Zones come from exactly one of these, never a mixture:
++ *  - demonstration mode ON : SIMULATED sections A to D along the shoreline (green, orange, red, gray)
++ *  - demonstration mode OFF: verified or authority zones (none exist yet) plus one beach-wide
+  *    indicator computed from the real marine forecast. Missing evidence gives a gray indicator,
+- *    and a failed request gives no overlay at all. Nothing is turned into green.
++ *    and a failed request gives no overlay at all. Nothing is turned into green, and the beach is
++ *    not split into sections because the forecast has no detail within a beach.
+  *
+  * The parent must key this component by beach id so that nothing, including the selected zone and
+  * the map itself, can survive a beach switch.
+@@ -35,27 +38,23 @@ export function BeachZoneMap({
+ }) {
+   const { state: risk } = useResource<RiskResponse>(`/api/risk?beachId=${encodeURIComponent(beach.id)}`, false);
+ 
+-  const liveZone = useMemo<BeachZone | null>(() => {
+-    if (includeSimulated) return null; // live and simulated information are never mixed
++  const live = useMemo<LiveEvidence | null>(() => {
+     const assessment = risk.kind === 'ok' ? risk.data.assessment : risk.kind === 'error' ? (risk.body?.assessment ?? null) : null;
+     if (!assessment) return null;
+-    const level = assessment.level === 'yellow' ? 'orange' : assessment.level;
+-    const zone = buildLiveIndicatorZone(beach.id, {
+-      level,
++    return {
++      level: assessment.level === 'yellow' ? 'orange' : assessment.level,
+       reasons: assessment.reasons,
+       modelTime: risk.kind === 'ok' ? risk.data.evidence.modelTime : null,
+-    });
+-    if (zone && assessment.provenance === 'authority-entered') {
+-      // A confirmed closure or hazard is a record, not a model result.
+-      return { ...zone, source: 'authority', sourceName: 'Confirmed closure or hazard record', updatedAt: undefined };
+-    }
+-    return zone;
+-  }, [beach.id, includeSimulated, risk]);
++      authorityEntered: assessment.provenance === 'authority-entered',
++    };
++  }, [risk]);
+ 
+-  const zones = useMemo(
+-    () => [...getZonesForBeach(beach.id, { includeSimulated }), ...(liveZone ? [liveZone] : [])],
+-    [beach.id, includeSimulated, liveZone],
++  const model = useMemo(
++    () => buildBeachMapModel({ beachId: beach.id, includeSimulated, live }),
++    [beach.id, includeSimulated, live],
+   );
++  const zones = model.zones;
++  const liveZone = zones.find((zone) => zone.source === 'live-model' || zone.source === 'authority') ?? null;
+   const incidents = useMemo(
+     () => (variant === 'authority' && includeSimulated ? SIMULATED_INCIDENTS.filter((item) => item.beachId === beach.id) : []),
+     [beach.id, includeSimulated, variant],
+@@ -71,6 +70,7 @@ export function BeachZoneMap({
+         <BeachMap
+           beach={beach}
+           zones={zones}
++          geometry={model.geometry}
+           selectedZoneId={selected ? selected.id : null}
+           onSelectZone={setSelectedId}
+           incidents={incidents}
+@@ -87,20 +87,20 @@ export function BeachZoneMap({
+         )}
+         {hasSimulated && (
+           <p className="ds-map-note">
+-            <strong>SIMULATED zones are shown.</strong> They are illustrative demonstration overlays, not surveyed boundaries
+-            or real hazards. The live sea-state indicator is hidden while demonstration mode is on.
++            <strong>SIMULATED zones are shown.</strong> Sections A to D are illustrative demonstration overlays, not surveyed
++            boundaries or real hazards. The live sea-state indicator is hidden while demonstration mode is on.
+           </p>
+         )}
+         {!hasSimulated && liveZone && (
+           <p className="ds-map-note">
+-            The coloured area is a <strong>beach-area sea-state indicator</strong> from a modelled forecast. It is not a surveyed
+-            zone and not a safety assessment. Gray means there is not enough current evidence.
++            The coloured band is a <strong>beach-wide sea-state indicator</strong> from a modelled forecast. It is not a surveyed
++            zone and not a safety assessment. Gray means there is not enough current evidence. {model.limitation}
+           </p>
+         )}
+       </div>
+ 
+       <aside className="ds-side" aria-label="Map legend and zone details">
+-        <ZoneLegend showSimulatedKey={hasSimulated} />
++        <ZoneLegend showSimulatedKey={hasSimulated} geometryNote={model.geometry.note} />
+         <section className="ds-card" aria-labelledby="ds-zone-title">
+           <header className="ds-card__head">
+             <h3 id="ds-zone-title" className="ds-card__title">
+diff --git a/src/features/map/ZonePanels.tsx b/src/features/map/ZonePanels.tsx
+index 538ec1b..1ab73d0 100644
+--- a/src/features/map/ZonePanels.tsx
++++ b/src/features/map/ZonePanels.tsx
+@@ -9,6 +9,8 @@ import {
+   type BeachZone,
+   type ZoneLevel,
+ } from '../../../shared/geo/zones';
++import type { MarineResponse } from '../../tourist/types';
++import { useResource } from '../../tourist/useResource';
+ 
+ const LEVELS: readonly ZoneLevel[] = ['green', 'orange', 'red', 'gray'];
+ 
+@@ -44,7 +46,7 @@ function Swatch({ level, simulated }: { level: ZoneLevel; simulated?: boolean })
+ }
+ 
+ /** What each map colour means. Shown next to every beach map, in both dashboards. */
+-export function ZoneLegend({ showSimulatedKey }: { showSimulatedKey: boolean }) {
++export function ZoneLegend({ showSimulatedKey, geometryNote }: { showSimulatedKey: boolean; geometryNote?: string }) {
+   return (
+     <section className="ds-card" aria-labelledby="ds-legend-title">
+       <header className="ds-card__head">
+@@ -73,11 +75,61 @@ export function ZoneLegend({ showSimulatedKey }: { showSimulatedKey: boolean })
+             </span>
+           </div>
+         )}
++        {geometryNote && <p className="ds-hint ds-legend__note">{geometryNote}</p>}
+       </div>
+     </section>
+   );
+ }
+ 
++const fmtNumber = (value: number | null | undefined, unit: string, digits = 1) =>
++  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(digits)} ${unit}` : null;
++const fmtDegrees = (value: number | null | undefined) =>
++  typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value)}°` : null;
++
++/**
++ * Modelled marine readings for a live zone. Fetched only when such a zone is selected, so the map does
++ * not make an extra request for readings nobody looked at. Missing fields are omitted, never shown as zero.
++ */
++function LiveReadings({ beachId }: { beachId: string }) {
++  const { state } = useResource<MarineResponse>(`/api/marine?beachId=${encodeURIComponent(beachId)}`, false);
++  if (state.kind === 'loading') return <span>Loading forecast readings…</span>;
++  if (state.kind === 'error') return <span>Forecast readings could not be loaded: {state.message}</span>;
++  if (state.kind !== 'ok') return null;
++  const d = state.data.data;
++  const rows: [string, string | null][] = [
++    ['Wave height', fmtNumber(d.waveHeightM, 'm')],
++    ['Wave period', fmtNumber(d.wavePeriodSeconds, 's')],
++    ['Wave direction', fmtDegrees(d.waveDirectionDegrees)],
++    ['Swell height', fmtNumber(d.swellWaveHeightM, 'm')],
++    ['Swell period', fmtNumber(d.swellWavePeriodSeconds, 's')],
++    ['Swell direction', fmtDegrees(d.swellWaveDirectionDegrees)],
++    ['Wind-wave height', fmtNumber(d.windWaveHeightM, 'm')],
++    ['Sea-surface temperature', fmtNumber(d.seaSurfaceTemperatureC, '°C')],
++  ];
++  const shown = rows.filter((row): row is [string, string] => row[1] !== null);
++  return (
++    <span>
++      {shown.length === 0 ? (
++        'The forecast reported no readings.'
++      ) : (
++        <span className="ds-readings">
++          {shown.map(([name, value]) => (
++            <span key={name} className="ds-readings__row">
++              <span className="ds-readings__k">{name}</span>
++              <span>{value}</span>
++            </span>
++          ))}
++        </span>
++      )}
++      <span className="ds-readings__note">
++        Modelled forecast for the whole beach area (nearest sea grid point
++        {typeof d.gridDistanceKm === 'number' ? `, about ${d.gridDistanceKm.toFixed(1)} km away` : ''}), not a measurement at this spot.
++        {state.data.status === 'stale' ? ' These values are stale (older than the freshness limit).' : ''}
++      </span>
++    </span>
++  );
++}
++
+ /** Keyboard- and screen-reader-friendly alternative to clicking zones on the map. */
+ export function ZoneList({
+   zones,
+@@ -180,10 +232,55 @@ export function ZoneDetail({
+           {SOURCE_LABEL[zone.source]}
+           {zone.sourceName ? ` · ${zone.sourceName}` : ''}
+         </dd>
++        {zone.section && (
++          <>
++            <dt>Section</dt>
++            <dd>Zone {zone.section} along the shore</dd>
++          </>
++        )}
++        <dt>Marine readings</dt>
++        <dd>
++          {zone.source === 'simulated' ? (
++            zone.sampleReadings ? (
++              <span>
++                <span className="ds-readings">
++                  <span className="ds-readings__row">
++                    <span className="ds-readings__k">Wave height</span>
++                    <span>{zone.sampleReadings.waveHeightM.toFixed(1)} m</span>
++                  </span>
++                  <span className="ds-readings__row">
++                    <span className="ds-readings__k">Wave period</span>
++                    <span>{zone.sampleReadings.wavePeriodSeconds.toFixed(0)} s</span>
++                  </span>
++                  <span className="ds-readings__row">
++                    <span className="ds-readings__k">Wave direction</span>
++                    <span>{zone.sampleReadings.waveDirectionDegrees}°</span>
++                  </span>
++                </span>
++                <span className="ds-readings__note">SIMULATED sample values for display only. The demonstration colours are not calculated from them.</span>
++              </span>
++            ) : (
++              'No readings. Evidence for this sample zone is unknown.'
++            )
++          ) : zone.source === 'live-model' || zone.source === 'authority' ? (
++            <LiveReadings beachId={zone.beachId} />
++          ) : (
++            'No marine readings are attached to this record.'
++          )}
++        </dd>
+         <dt>Last updated</dt>
+-        <dd>{formatWhen(zone.updatedAt)}</dd>
++        <dd>{zone.source === 'simulated' ? 'Not applicable: simulated sample, no real update time.' : formatWhen(zone.updatedAt)}</dd>
+         <dt>Information type</dt>
+         <dd>{provenance}</dd>
++        {zone.geometryBasis && (
++          <>
++            <dt>Outline basis</dt>
++            <dd>
++              {zone.geometryBasis.summary}
++              {zone.geometryBasis.attribution ? ` ${zone.geometryBasis.attribution}` : ''}
++            </dd>
++          </>
++        )}
+         {variant === 'authority' && (
+           <>
+             <dt>Zone ID</dt>
+diff --git a/src/features/map/basemaps.ts b/src/features/map/basemaps.ts
+new file mode 100644
+index 0000000..e798306
+--- /dev/null
++++ b/src/features/map/basemaps.ts
+@@ -0,0 +1,102 @@
++import type { ShorelineSource } from '../../../shared/geo/shoreline';
++
++/**
++ * Basemap configuration for the Leaflet map. Pure, so the choices and the fallback rules can be tested.
++ *
++ *   satellite : Esri "World Imagery" tiles. Needs NO API key. Esri's terms apply (attribution is
++ *               required, and heavy or commercial use needs an Esri account/API key). Check the
++ *               current terms before a public launch.
++ *   street    : OpenStreetMap standard tiles. No key, but the OSM tile usage policy forbids heavy use
++ *               and a production site should use its own or a commercial tile service.
++ *
++ * Satellite is the default. If it cannot be loaded, the map falls back to the street map and says so.
++ * To use another imagery provider, set VITE_SATELLITE_TILE_URL (an https template with {z}, {x}, {y}) and
++ * VITE_SATELLITE_ATTRIBUTION. A key placed in that URL is visible in the browser, so use a key that is
++ * restricted to your domain.
++ */
++
++export type BasemapId = 'satellite' | 'street';
++
++export interface AttributionPart {
++  text: string;
++  href?: string;
++}
++
++export interface Basemap {
++  id: BasemapId;
++  label: string;
++  url: string;
++  /** Highest zoom the provider has real tiles for. Beyond it Leaflet stretches the last real tile. */
++  maxNativeZoom: number;
++  attribution: AttributionPart[];
++}
++
++export const DEFAULT_SATELLITE_URL = 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
++export const STREET_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
++
++export const MAP_MIN_ZOOM = 5;
++export const MAP_MAX_ZOOM = 19;
++/** Fitting a beach never zooms closer than this, which keeps imagery sharp and avoids empty tiles. */
++export const FIT_MAX_ZOOM = 17;
++export const TILE_ERRORS_BEFORE_FALLBACK = 4;
++
++export interface BasemapEnv {
++  VITE_SATELLITE_TILE_URL?: string;
++  VITE_SATELLITE_ATTRIBUTION?: string;
++}
++
++/** A custom tile URL is accepted only if it is https and has all three placeholders. */
++export function isValidTileTemplate(url: string | undefined): url is string {
++  if (!url) return false;
++  return /^https:\/\//i.test(url) && url.includes('{z}') && url.includes('{x}') && url.includes('{y}');
++}
++
++export function getBasemaps(env: BasemapEnv = {}): Record<BasemapId, Basemap> {
++  const custom = isValidTileTemplate(env.VITE_SATELLITE_TILE_URL);
++  const satelliteAttribution: AttributionPart[] = custom
++    ? [{ text: env.VITE_SATELLITE_ATTRIBUTION?.trim() || 'Imagery from a custom provider' }]
++    : [
++        {
++          text: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
++          href: 'https://www.esri.com/en-us/legal/terms/full-master-agreement',
++        },
++      ];
++  return {
++    satellite: {
++      id: 'satellite',
++      label: 'Satellite',
++      url: custom ? (env.VITE_SATELLITE_TILE_URL as string) : DEFAULT_SATELLITE_URL,
++      maxNativeZoom: 17,
++      attribution: satelliteAttribution,
++    },
++    street: {
++      id: 'street',
++      label: 'Street',
++      url: STREET_URL,
++      maxNativeZoom: 19,
++      attribution: [{ text: '© OpenStreetMap contributors', href: 'https://www.openstreetmap.org/copyright' }],
++    },
++  };
++}
++
++export interface Fallback {
++  next: BasemapId | null;
++  notice: string;
++}
++
++/** What to do when the active basemap keeps failing to load. */
++export function fallbackAfterFailure(current: BasemapId): Fallback {
++  if (current === 'satellite') {
++    return { next: 'street', notice: 'Satellite imagery could not be loaded, so the street map is shown instead.' };
++  }
++  return { next: null, notice: 'Map tiles could not be loaded.' };
++}
++
++/** Attribution to display: the basemap's own, plus OpenStreetMap when the coastline came from it. */
++export function attributionFor(base: Basemap, geometrySource: ShorelineSource | null): AttributionPart[] {
++  const parts = [...base.attribution];
++  if (geometrySource === 'osm-coastline') {
++    parts.push({ text: 'Coastline © OpenStreetMap contributors', href: 'https://www.openstreetmap.org/copyright' });
++  }
++  return parts;
++}
+diff --git a/src/features/map/zoneLabels.ts b/src/features/map/zoneLabels.ts
+new file mode 100644
+index 0000000..82d8c8e
+--- /dev/null
++++ b/src/features/map/zoneLabels.ts
+@@ -0,0 +1,37 @@
++import { ringCentre } from '../../../shared/geo/shoreline';
++import { displayLevel, type BeachZone, type ZoneLevel } from '../../../shared/geo/zones';
++
++/** Short wording drawn on the map. Meaning never rests on colour alone. */
++export const ZONE_STATUS_SHORT: Record<ZoneLevel, string> = {
++  green: 'Lower risk',
++  orange: 'Caution',
++  red: 'High risk',
++  gray: 'Unassessed',
++};
++
++export interface ZoneLabelParts {
++  /** Section letter (A, B, C, D), or null for a beach-wide zone. */
++  id: string | null;
++  status: string;
++  simulated: boolean;
++  /** Text for screen readers. */
++  ariaLabel: string;
++}
++
++export function zoneLabelParts(zone: BeachZone): ZoneLabelParts {
++  const { level } = displayLevel(zone);
++  const simulated = zone.source === 'simulated';
++  const beachWide = zone.source === 'live-model' || zone.source === 'authority';
++  const id = zone.section ?? null;
++  const status = beachWide ? `Beach-wide · ${ZONE_STATUS_SHORT[level]}` : ZONE_STATUS_SHORT[level];
++  const ariaLabel = `${simulated ? 'Simulated. ' : ''}${id ? `Zone ${id}. ` : ''}${status}.`;
++  return { id, status, simulated, ariaLabel };
++}
++
++/** Where to put a zone's label, as [latitude, longitude] (Leaflet order). */
++export function zoneLabelPoint(zone: BeachZone): [number, number] | null {
++  const ring = zone.geometry.type === 'Polygon' ? zone.geometry.coordinates[0] : zone.geometry.coordinates[0]?.[0];
++  if (!ring || ring.length < 4) return null;
++  const [lng, lat] = ringCentre(ring as [number, number][]);
++  return [lat, lng];
++}
+diff --git a/src/styles/shared.css b/src/styles/shared.css
+index 4b69fbc..1b345cd 100644
+--- a/src/styles/shared.css
++++ b/src/styles/shared.css
+@@ -680,3 +680,127 @@
+   font-size: 12px;
+   color: var(--ds-sim);
+ }
++
++/* ---- Satellite zone map: basemap switch, on-map zone labels, readings ---------------------------- */
++
++/* Active basemap button in the control column (SAT / MAP). */
++.ds-map__btn.is-active {
++  background: var(--ds-text);
++  color: var(--ds-surface);
++}
++
++/* The map viewport and every overlay sit in one positioned stage, so overlays anchor to the map itself
++   and never collide with the layer-status bar that follows it. */
++.ds-map__stage {
++  position: relative;
++}
++
++/* Bottom-left stack above the attribution: tile-fallback notice and the outline-accuracy note. */
++.ds-map__stack {
++  position: absolute;
++  z-index: 500;
++  left: 10px;
++  bottom: 26px;
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  max-width: min(360px, calc(100% - 70px));
++  pointer-events: none;
++}
++.ds-map__notice,
++.ds-map__geo {
++  margin: 0;
++  padding: 6px 10px;
++  border-radius: 10px;
++  background: rgba(8, 24, 38, 0.84);
++  color: #ffffff;
++  font-size: 12px;
++  line-height: 1.4;
++}
++.ds-map__notice {
++  border-left: 4px solid #f59e0b;
++}
++/* On narrow screens the attribution wraps to two lines, so lift the notes clear of it. */
++@media (max-width: 640px) {
++  .ds-map__stack {
++    bottom: 48px;
++  }
++}
++
++/* On-map zone labels. Fixed dark pill with white text so they read on imagery in both themes. */
++.ds-zlabel-wrap {
++  background: transparent;
++  border: 0;
++}
++.ds-zlabel {
++  position: absolute;
++  transform: translate(-50%, -50%);
++  display: inline-flex;
++  align-items: center;
++  gap: 5px;
++  padding: 2px 8px 2px 3px;
++  border-left: 4px solid #64748b;
++  border-radius: 999px;
++  background: rgba(8, 24, 38, 0.84);
++  color: #ffffff;
++  font: 700 11px/1.2 var(--ds-font-head);
++  white-space: nowrap;
++  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
++}
++.ds-zlabel--green {
++  border-left-color: #059669;
++}
++.ds-zlabel--orange {
++  border-left-color: #ea7b12;
++}
++.ds-zlabel--red {
++  border-left-color: #dc2626;
++}
++.ds-zlabel--gray {
++  border-left-color: #94a3b8;
++}
++.ds-zlabel__id {
++  display: inline-grid;
++  place-items: center;
++  min-width: 20px;
++  height: 20px;
++  border-radius: 50%;
++  background: #ffffff;
++  color: #0b1f33;
++  font: 800 12px/1 var(--ds-font-head);
++}
++.ds-zlabel__text {
++  font-weight: 600;
++}
++.ds-zlabel__sim {
++  padding: 1px 4px;
++  border-radius: 6px;
++  background: #6d28d9;
++  font: 700 9px/1.3 var(--font-mono);
++  letter-spacing: 0.05em;
++}
++
++.ds-legend__note {
++  margin: 8px 0 0;
++}
++
++/* Marine readings in the zone detail panel. */
++.ds-readings {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
++  gap: 4px 12px;
++}
++.ds-readings__row {
++  display: flex;
++  flex-direction: column;
++}
++.ds-readings__k {
++  font-size: 11.5px;
++  color: var(--ds-muted);
++}
++.ds-readings__note {
++  display: block;
++  margin-top: 6px;
++  font-size: 12px;
++  color: var(--ds-muted);
++}
+diff --git a/src/tourist/types.ts b/src/tourist/types.ts
+index 1903566..2760f2c 100644
+--- a/src/tourist/types.ts
++++ b/src/tourist/types.ts
+@@ -131,6 +131,12 @@ export interface MarineResponse {
+     gridSelection?: 'nearest-sea-cell' | 'offshore-probe' | null;
+     waveHeightM: number | null;
+     wavePeriodSeconds: number | null;
++    /** The API returns these too (modelled, beach-wide); they are optional here so older payloads still type-check. */
++    waveDirectionDegrees?: number | null;
++    windWaveHeightM?: number | null;
++    swellWaveHeightM?: number | null;
++    swellWavePeriodSeconds?: number | null;
++    swellWaveDirectionDegrees?: number | null;
+     seaSurfaceTemperatureC: number | null;
+   };
+   cache: 'hit' | 'refreshed' | 'fallback';
+diff --git a/tests/geo-map-model.test.ts b/tests/geo-map-model.test.ts
+new file mode 100644
+index 0000000..e7eb73e
+--- /dev/null
++++ b/tests/geo-map-model.test.ts
+@@ -0,0 +1,166 @@
++import { describe, expect, it } from 'vitest';
++import { BEACHES } from '../shared/geo/beaches';
++import { distanceKm, seawardBearing } from '../shared/geo/coast';
++import { DEMO_LIMITATION, LIVE_LIMITATION, NO_GEOMETRY_NOTE, buildBeachMapModel, type LiveEvidence } from '../shared/geo/mapModel';
++import { getShoreline, type BeachShoreline } from '../shared/geo/shoreline';
++import { NO_ZONE_DATA_MESSAGE, displayLevel } from '../shared/geo/zones';
++
++const beaches = BEACHES.filter((b) => seawardBearing(b.id) !== undefined);
++const [A, B] = [beaches[0], beaches[beaches.length - 1]];
++
++const evidence = (over: Partial<LiveEvidence> = {}): LiveEvidence => ({
++  level: 'green',
++  reasons: ['Wave height is low.'],
++  modelTime: '2026-10-26T10:00:00Z',
++  authorityEntered: false,
++  ...over,
++});
++
++const allCoordinates = (zones: ReturnType<typeof buildBeachMapModel>['zones']) =>
++  zones.flatMap((z) => (z.geometry.type === 'Polygon' ? z.geometry.coordinates.flat() : z.geometry.coordinates.flat(2)));
++
++describe('demonstration mode', () => {
++  const model = buildBeachMapModel({ beachId: A.id, includeSimulated: true, live: null });
++
++  it('shows four simulated sections A to D with all four colours, and says they are simulated', () => {
++    expect(model.mode).toBe('demo');
++    expect(model.zones).toHaveLength(4);
++    expect(model.zones.every((z) => z.source === 'simulated')).toBe(true);
++    expect(model.zones.map((z) => z.section)).toEqual(['A', 'B', 'C', 'D']);
++    expect(model.zones.map((z) => displayLevel(z).level).sort()).toEqual(['gray', 'green', 'orange', 'red']);
++    expect(model.limitation).toBe(DEMO_LIMITATION);
++  });
++
++  it('never builds the live indicator, even when live evidence is supplied', () => {
++    const withLive = buildBeachMapModel({ beachId: A.id, includeSimulated: true, live: evidence() });
++    expect(withLive.zones.some((z) => z.source === 'live-model' || z.source === 'authority')).toBe(false);
++    expect(withLive.zones).toHaveLength(4);
++  });
++});
++
++describe('live mode', () => {
++  it('shows one beach-wide indicator and NO simulated zone or section', () => {
++    const model = buildBeachMapModel({ beachId: A.id, includeSimulated: false, live: evidence() });
++    expect(model.mode).toBe('live');
++    expect(model.zones).toHaveLength(1);
++    expect(model.zones[0].source).toBe('live-model');
++    expect(model.zones[0].section).toBeUndefined();
++    expect(model.zones.some((z) => z.source === 'simulated')).toBe(false);
++    expect(model.limitation).toBe(LIVE_LIMITATION);
++  });
++
++  it('draws nothing when there is no live evidence, and says there is no zone data', () => {
++    const model = buildBeachMapModel({ beachId: A.id, includeSimulated: false, live: null });
++    expect(model.zones).toEqual([]);
++    expect(model.emptyMessage).toBe(NO_ZONE_DATA_MESSAGE);
++    expect(model.geometry.available).toBe(true); // the map still zooms to the beach
++  });
++
++  it('keeps gray (insufficient evidence) gray, never green', () => {
++    const model = buildBeachMapModel({ beachId: A.id, includeSimulated: false, live: evidence({ level: 'gray', reasons: ['Forecast evidence is unavailable.'], modelTime: null }) });
++    expect(displayLevel(model.zones[0]).level).toBe('gray');
++  });
++
++  it('marks a record-driven level as authority information, not a model result', () => {
++    const model = buildBeachMapModel({ beachId: A.id, includeSimulated: false, live: evidence({ level: 'red', authorityEntered: true }) });
++    expect(model.zones[0].source).toBe('authority');
++  });
++});
++
++describe('switching beaches', () => {
++  it('returns each beach its own geometry, with no coordinates from the other beach', () => {
++    expect(A.id).not.toBe(B.id);
++    const a = buildBeachMapModel({ beachId: A.id, includeSimulated: true, live: null });
++    const b = buildBeachMapModel({ beachId: B.id, includeSimulated: true, live: null });
++    expect(a.zones.every((z) => z.beachId === A.id)).toBe(true);
++    expect(b.zones.every((z) => z.beachId === B.id)).toBe(true);
++    for (const [lng, lat] of allCoordinates(a.zones)) expect(distanceKm(A.lat, A.lng, lat, lng)).toBeLessThan(1.5);
++    for (const [lng, lat] of allCoordinates(b.zones)) expect(distanceKm(B.lat, B.lng, lat, lng)).toBeLessThan(1.5);
++    expect(a.geometry.bounds).not.toEqual(b.geometry.bounds);
++    const aIds = new Set(a.zones.map((z) => z.id));
++    expect(b.zones.some((z) => aIds.has(z.id))).toBe(false);
++  });
++
++  it('fits the map around the selected beach only', () => {
++    for (const beach of [A, B]) {
++      const model = buildBeachMapModel({ beachId: beach.id, includeSimulated: true, live: null });
++      const [[south, west], [north, east]] = model.geometry.bounds ?? [[0, 0], [0, 0]];
++      expect(south).toBeLessThan(beach.lat + 0.001);
++      expect(north).toBeGreaterThan(beach.lat - 0.001);
++      expect(west).toBeLessThan(beach.lng + 0.001);
++      expect(east).toBeGreaterThan(beach.lng - 0.001);
++      expect(north - south).toBeLessThan(0.03);
++    }
++  });
++
++  it('is repeatable: going A, B, A gives the same A again (nothing stale carries over)', () => {
++    const first = buildBeachMapModel({ beachId: A.id, includeSimulated: true, live: null });
++    buildBeachMapModel({ beachId: B.id, includeSimulated: false, live: evidence() });
++    const again = buildBeachMapModel({ beachId: A.id, includeSimulated: true, live: null });
++    expect(again).toEqual(first);
++  });
++
++  it('switching between demo and live for one beach leaves no zones from the other mode', () => {
++    const demo = buildBeachMapModel({ beachId: A.id, includeSimulated: true, live: evidence() });
++    const live = buildBeachMapModel({ beachId: A.id, includeSimulated: false, live: evidence() });
++    expect(demo.zones.map((z) => z.id).filter((id) => live.zones.some((z) => z.id === id))).toEqual([]);
++  });
++});
++
++describe('beaches without geometry', () => {
++  it('draws nothing and explains why, for a beach that is not registered', () => {
++    for (const includeSimulated of [true, false]) {
++      const model = buildBeachMapModel({ beachId: 'atlantis', includeSimulated, live: evidence() });
++      expect(model.zones).toEqual([]);
++      expect(model.geometry.available).toBe(false);
++      expect(model.geometry.bounds).toBeNull();
++      expect(model.geometry.note).toBe(NO_GEOMETRY_NOTE);
++      expect(model.geometry.shortNote).toMatch(/no zone geometry/i);
++    }
++  });
++
++  it('draws nothing for a registered beach whose shoreline is missing, instead of borrowing another beach', () => {
++    for (const includeSimulated of [true, false]) {
++      const model = buildBeachMapModel({ beachId: A.id, includeSimulated, live: evidence() }, () => undefined);
++      expect(model.zones).toEqual([]);
++      expect(model.geometry.available).toBe(false);
++      expect(model.geometry.bounds).toBeNull();
++    }
++  });
++
++  it('draws nothing when the shoreline data is corrupt', () => {
++    const corrupt = (id: string): BeachShoreline => ({ beachId: id, points: [[Number.NaN, 17], [83, Number.NaN]], source: 'osm-coastline', accuracy: 'derived-from-osm', summary: 'x' });
++    for (const includeSimulated of [true, false]) {
++      expect(buildBeachMapModel({ beachId: A.id, includeSimulated, live: evidence() }, corrupt).zones).toEqual([]);
++    }
++  });
++});
++
++describe('outline accuracy is always disclosed', () => {
++  it('says the default outlines are illustrative and not surveyed', () => {
++    const model = buildBeachMapModel({ beachId: A.id, includeSimulated: true, live: null });
++    expect(getShoreline(A.id)?.accuracy).toBe('illustrative');
++    expect(model.geometry.accuracy).toBe('illustrative');
++    expect(model.geometry.note).toMatch(/illustrative/i);
++    expect(model.geometry.note).toMatch(/not surveyed/i);
++    expect(model.geometry.shortNote).toMatch(/illustrative/i);
++    expect(model.geometry.shortNote).toMatch(/not surveyed/i);
++    expect(model.geometry.attribution).toBeNull();
++  });
++
++  it('says mapped-coastline outlines are still not surveyed, and carries the attribution', () => {
++    const osm = (id: string): BeachShoreline => ({
++      beachId: id,
++      points: getShoreline(id)?.points ?? [],
++      source: 'osm-coastline',
++      accuracy: 'derived-from-osm',
++      summary: 'mapped',
++      attribution: '© OpenStreetMap contributors',
++    });
++    const model = buildBeachMapModel({ beachId: A.id, includeSimulated: true, live: null }, osm);
++    expect(model.geometry.source).toBe('osm-coastline');
++    expect(model.geometry.note).toMatch(/OpenStreetMap/);
++    expect(model.geometry.note).toMatch(/not surveyed/i);
++    expect(model.geometry.attribution).toContain('OpenStreetMap');
++  });
++});
+diff --git a/tests/geo-osm-shoreline.test.ts b/tests/geo-osm-shoreline.test.ts
+new file mode 100644
+index 0000000..d286dee
+--- /dev/null
++++ b/tests/geo-osm-shoreline.test.ts
+@@ -0,0 +1,135 @@
++import { describe, expect, it } from 'vitest';
++import { bearingDeg, destinationPoint, distanceKm } from '../shared/geo/coast';
++import {
++  OSM_ATTRIBUTION,
++  joinWays,
++  overpassQuery,
++  pickShorelineFromOverpass,
++  readGeneratedShorelines,
++  renderGeneratedShorelines,
++  toBeachShoreline,
++  type OverpassWay,
++} from '../shared/geo/osmShoreline';
++import { polylineLengthKm, ringIsSimple, shorelineSections } from '../shared/geo/shoreline';
++
++const REF = { lat: 17.7142, lng: 83.3236 };
++const HEADING = 45; // coast runs north-east; with land on the left, the sea is on the right (south-east)
++
++/** Nodes every 100 m along the heading, centred on a point `offsetKm` seaward of the reference. */
++function coast(id: number, halfKm: number, offsetKm = 0, startKm = -halfKm, endKm = halfKm, tags: Record<string, string> = { natural: 'coastline' }): OverpassWay {
++  const centre = destinationPoint(REF.lat, REF.lng, (HEADING + 90) % 360, offsetKm);
++  const geometry = [];
++  for (let km = startKm; km <= endKm + 1e-9; km += 0.1) {
++    const p = destinationPoint(centre.latitude, centre.longitude, km >= 0 ? HEADING : (HEADING + 180) % 360, Math.abs(km));
++    geometry.push({ lat: p.latitude, lon: p.longitude });
++  }
++  return { type: 'way', id, tags, geometry };
++}
++
++describe('picking a shoreline from OpenStreetMap coastline ways', () => {
++  it('cuts a 1.2 km window around the nearest coastline and keeps its direction (sea on the right)', () => {
++    const picked = pickShorelineFromOverpass([coast(1, 1.5)], REF.lat, REF.lng);
++    if (!picked) throw new Error('expected a shoreline');
++    expect(Math.abs(polylineLengthKm(picked.points) - 1.2)).toBeLessThan(0.02);
++    expect(picked.nearestKm).toBeLessThan(0.06);
++    const first = picked.points[0];
++    const last = picked.points[picked.points.length - 1];
++    expect(Math.abs(bearingDeg(first[1], first[0], last[1], last[0]) - HEADING)).toBeLessThan(1);
++    expect(picked.wayIds).toEqual([1]);
++  });
++
++  it('returns nothing when no coastline is mapped close enough', () => {
++    expect(pickShorelineFromOverpass([coast(1, 1.5, 2.5)], REF.lat, REF.lng)).toBeNull();
++    expect(pickShorelineFromOverpass([], REF.lat, REF.lng)).toBeNull();
++  });
++
++  it('ignores ways that are not natural=coastline', () => {
++    expect(pickShorelineFromOverpass([coast(1, 1.5, 0, -1.5, 1.5, { natural: 'beach' })], REF.lat, REF.lng)).toBeNull();
++  });
++
++  it('ignores malformed elements without throwing', () => {
++    const bad: OverpassWay[] = [
++      { type: 'way', id: 7, tags: { natural: 'coastline' } },
++      { type: 'way', id: 8, tags: { natural: 'coastline' }, geometry: [{ lat: Number.NaN, lon: 83 }, { lat: 17, lon: 83.1 }] },
++      { type: 'node', id: 9 },
++    ];
++    expect(pickShorelineFromOverpass([...bad, coast(1, 1.5)], REF.lat, REF.lng)?.wayIds).toEqual([1]);
++  });
++
++  it('joins a coastline that is split across two ways, in any input order', () => {
++    const a = coast(10, 1.5, 0, -1.5, 0);
++    const b = coast(11, 1.5, 0, 0, 1.5);
++    for (const ways of [[a, b], [b, a]]) {
++      const chains = joinWays(ways);
++      expect(chains).toHaveLength(1);
++      expect(chains[0].wayIds).toEqual([10, 11]);
++      const picked = pickShorelineFromOverpass(ways, REF.lat, REF.lng);
++      expect(Math.abs(polylineLengthKm(picked?.points ?? []) - 1.2)).toBeLessThan(0.02);
++    }
++  });
++
++  it('chooses the nearer of two parallel coastlines', () => {
++    const near = coast(1, 1.5, 0.2);
++    const far = coast(2, 1.5, 1.0);
++    expect(pickShorelineFromOverpass([far, near], REF.lat, REF.lng)?.wayIds).toEqual([1]);
++  });
++
++  it('rejects a stub that is too short to be a beach shoreline', () => {
++    expect(pickShorelineFromOverpass([coast(1, 0.2)], REF.lat, REF.lng)).toBeNull();
++  });
++});
++
++describe('turning a picked shoreline into usable zone geometry', () => {
++  const picked = pickShorelineFromOverpass([coast(1, 1.5)], REF.lat, REF.lng);
++  if (!picked) throw new Error('fixture failed');
++  const shoreline = toBeachShoreline('test-beach', picked, '2026-10-26T00:00:00.000Z');
++
++  it('labels the data as OpenStreetMap derived, with attribution', () => {
++    expect(shoreline.source).toBe('osm-coastline');
++    expect(shoreline.accuracy).toBe('derived-from-osm');
++    expect(shoreline.attribution).toBe(OSM_ATTRIBUTION);
++    expect(shoreline.summary).toMatch(/not a survey/i);
++  });
++
++  it('rounds coordinates to 6 decimal places (about 0.1 m)', () => {
++    for (const [lng, lat] of shoreline.points) {
++      expect(Math.abs(lng * 1e6 - Math.round(lng * 1e6))).toBeLessThan(1e-3);
++      expect(Math.abs(lat * 1e6 - Math.round(lat * 1e6))).toBeLessThan(1e-3);
++    }
++  });
++
++  it('yields four simple, contiguous sections', () => {
++    const sections = shorelineSections(shoreline.points);
++    expect(sections.map((s) => s.letter)).toEqual(['A', 'B', 'C', 'D']);
++    for (const s of sections) expect(ringIsSimple(s.ring)).toBe(true);
++    // The sea side of the band is on the right of travel (south-east of a north-east coast).
++    const seaVertex = sections[0].ring[0];
++    const start = shoreline.points[0];
++    expect(Math.abs(bearingDeg(start[1], start[0], seaVertex[1], seaVertex[0]) - ((HEADING + 90) % 360))).toBeLessThan(2);
++    expect(distanceKm(start[1], start[0], seaVertex[1], seaVertex[0])).toBeGreaterThan(0.08);
++  });
++});
++
++describe('generated shoreline file and query', () => {
++  const picked = pickShorelineFromOverpass([coast(1, 1.5)], REF.lat, REF.lng);
++  if (!picked) throw new Error('fixture failed');
++  const entries = { 'test-beach': toBeachShoreline('test-beach', picked, '2026-10-26T00:00:00.000Z') };
++
++  it('round-trips through the generated source text', () => {
++    const text = renderGeneratedShorelines(entries, ['other-beach'], '2026-10-26T00:00:00.000Z');
++    expect(readGeneratedShorelines(text)).toEqual(entries);
++    expect(text).toContain('OpenStreetMap');
++    expect(text).toContain('other-beach');
++  });
++
++  it('refuses to read a file without the generated markers', () => {
++    expect(() => readGeneratedShorelines('export const X = {};')).toThrow();
++  });
++
++  it('asks Overpass only for coastline ways near the beach', () => {
++    const q = overpassQuery(REF.lat, REF.lng);
++    expect(q).toContain('"natural"="coastline"');
++    expect(q).toContain('around:1500');
++    expect(q).toContain('out geom');
++  });
++});
+diff --git a/tests/geo-shoreline.test.ts b/tests/geo-shoreline.test.ts
+new file mode 100644
+index 0000000..229da67
+--- /dev/null
++++ b/tests/geo-shoreline.test.ts
+@@ -0,0 +1,242 @@
++import { describe, expect, it } from 'vitest';
++import { BEACHES } from '../shared/geo/beaches';
++import { bearingDeg, destinationPoint, distanceKm, seawardBearing } from '../shared/geo/coast';
++import {
++  APPROX_HALF_LENGTH_KM,
++  APPROX_STEP_KM,
++  BAND,
++  SECTION_COUNT,
++  approximateShoreline,
++  getShoreline,
++  pointAtDistance,
++  pointInRing,
++  polylineLengthKm,
++  ringCentre,
++  ringIsSimple,
++  shorelineSections,
++  wholeBand,
++  type Position,
++} from '../shared/geo/shoreline';
++import { buildLiveIndicatorZone, buildSimulatedZones, displayLevel, isValidZone } from '../shared/geo/zones';
++
++const withBearing = BEACHES.filter((b) => seawardBearing(b.id) !== undefined);
++
++/** A curved shoreline: an arc of the given radius, sea on the right of travel. */
++function arc(lat: number, lng: number, radiusKm: number, fromDeg: number, toDeg: number, steps = 24): Position[] {
++  const pts: Position[] = [];
++  for (let i = 0; i <= steps; i += 1) {
++    const a = fromDeg + ((toDeg - fromDeg) * i) / steps;
++    const p = destinationPoint(lat, lng, a, radiusKm);
++    pts.push([p.longitude, p.latitude]);
++  }
++  return pts;
++}
++
++describe('approximate shoreline', () => {
++  it('exists for every registered beach that has an estimated bearing', () => {
++    expect(withBearing.length).toBeGreaterThan(0);
++    for (const beach of withBearing) expect(approximateShoreline(beach.id)).toBeDefined();
++  });
++
++  it('is a straight line through the beach reference point, labelled illustrative', () => {
++    for (const beach of withBearing) {
++      const line = approximateShoreline(beach.id);
++      if (!line) throw new Error('missing');
++      expect(line.points).toHaveLength(Math.round((2 * APPROX_HALF_LENGTH_KM) / APPROX_STEP_KM) + 1);
++      expect(Math.abs(polylineLengthKm(line.points) - 2 * APPROX_HALF_LENGTH_KM)).toBeLessThan(0.01);
++      expect(line.source).toBe('approximate-bearing');
++      expect(line.accuracy).toBe('illustrative');
++      expect(line.summary).toMatch(/not a surveyed/i);
++      const mid = pointAtDistance(line.points, APPROX_HALF_LENGTH_KM);
++      expect(distanceKm(beach.lat, beach.lng, mid[1], mid[0])).toBeLessThan(0.01);
++    }
++  });
++
++  it('keeps the sea on the right-hand side of travel', () => {
++    for (const beach of withBearing) {
++      const line = approximateShoreline(beach.id);
++      const sea = seawardBearing(beach.id);
++      if (!line || sea === undefined) throw new Error('missing');
++      const first = line.points[0];
++      const last = line.points[line.points.length - 1];
++      const heading = bearingDeg(first[1], first[0], last[1], last[0]);
++      const diff = Math.abs(((heading + 90 - sea + 540) % 360) - 180);
++      expect(diff).toBeLessThan(1.5);
++    }
++  });
++
++  it('gives nothing for an unknown beach instead of inventing geometry', () => {
++    expect(approximateShoreline('atlantis')).toBeUndefined();
++    expect(getShoreline('atlantis')).toBeUndefined();
++  });
++
++  it('is the shoreline used by default while no mapped coastline data has been generated', () => {
++    const id = withBearing[0].id;
++    expect(getShoreline(id)?.source).toBe('approximate-bearing');
++  });
++});
++
++describe('shoreline sections', () => {
++  const beach = withBearing[0];
++  const line = approximateShoreline(beach.id);
++  if (!line) throw new Error('missing');
++  const sections = shorelineSections(line.points);
++
++  it('cuts four contiguous sections lettered A to D in shore order', () => {
++    expect(SECTION_COUNT).toBe(4);
++    expect(sections.map((s) => s.letter)).toEqual(['A', 'B', 'C', 'D']);
++  });
++
++  it('makes sections of equal length that are valid, simple rings', () => {
++    for (const s of sections) {
++      expect(Math.abs(s.lengthKm - (2 * APPROX_HALF_LENGTH_KM) / 4)).toBeLessThan(0.002);
++      expect(ringIsSimple(s.ring)).toBe(true);
++      expect(s.ring[0]).toEqual(s.ring[s.ring.length - 1]);
++    }
++  });
++
++  it('shares an exact boundary edge between neighbours, so there are no gaps or overlaps', () => {
++    const key = (p: Position) => `${p[0].toFixed(9)},${p[1].toFixed(9)}`;
++    for (let i = 0; i < sections.length - 1; i += 1) {
++      const a = new Set(sections[i].ring.map(key));
++      const shared = sections[i + 1].ring.map(key).filter((k) => a.has(k));
++      expect(new Set(shared).size).toBe(2);
++    }
++  });
++
++  it('is elongated along the shore: much longer than it is wide', () => {
++    for (const s of sections) {
++      const width = (BAND.landwardM + BAND.seawardM) / 1000;
++      expect(s.lengthKm / width).toBeGreaterThan(1.5);
++    }
++  });
++
++  it('straddles the shoreline: the shoreline runs through the middle of every section', () => {
++    sections.forEach((s, i) => {
++      const mid = pointAtDistance(line.points, (polylineLengthKm(line.points) * (i + 0.5)) / 4);
++      expect(pointInRing(mid, s.ring)).toBe(true);
++    });
++  });
++
++  it('extends the wide side of every beach\'s sections towards its seaward bearing, not inland', () => {
++    for (const b of withBearing) {
++      const shore = approximateShoreline(b.id);
++      const sea = seawardBearing(b.id);
++      if (!shore || sea === undefined) throw new Error('missing');
++      const first = shore.points[0];
++      const seaVertex = shorelineSections(shore.points)[0].ring[0];
++      const bearing = bearingDeg(first[1], first[0], seaVertex[1], seaVertex[0]);
++      expect(Math.abs(((bearing - sea + 540) % 360) - 180)).toBeLessThan(2);
++    }
++  });
++
++  it('puts more of the band on the sea side than the land side', () => {
++    expect(BAND.seawardM).toBeGreaterThan(BAND.landwardM);
++    const first = line.points[0];
++    const seaVertex = sections[0].ring[0];
++    expect(Math.abs(distanceKm(first[1], first[0], seaVertex[1], seaVertex[0]) * 1000 - BAND.seawardM)).toBeLessThan(2);
++  });
++});
++
++describe('curved and degenerate shorelines', () => {
++  it('follows a curved shoreline with sections that stay on the curve', () => {
++    const curve = arc(17.7, 83.3, 1.2, 0, 50); // roughly 1 km of gently curving coast
++    const parts = shorelineSections(curve);
++    expect(parts).toHaveLength(4);
++    parts.forEach((s, i) => {
++      expect(ringIsSimple(s.ring)).toBe(true);
++      const mid = pointAtDistance(curve, (polylineLengthKm(curve) * (i + 0.5)) / 4);
++      expect(pointInRing(mid, s.ring)).toBe(true);
++    });
++  });
++
++  it('drops a section that would cross itself instead of repairing it', () => {
++    // A hairpin tighter than the band width.
++    const a = destinationPoint(17.7, 83.3, 0, 0);
++    const hairpin: Position[] = [
++      [a.longitude, a.latitude],
++      ...[0.1, 0.2, 0.3].map((km) => {
++        const p = destinationPoint(17.7, 83.3, 90, km);
++        return [p.longitude, p.latitude] as Position;
++      }),
++      ...[0.3, 0.2, 0.1].map((km) => {
++        const p = destinationPoint(17.70005, 83.3, 90, km);
++        return [p.longitude, p.latitude] as Position;
++      }),
++    ];
++    for (const s of shorelineSections(hairpin)) expect(ringIsSimple(s.ring)).toBe(true);
++    expect(wholeBand(hairpin) === null || ringIsSimple(wholeBand(hairpin) as Position[])).toBe(true);
++  });
++
++  it('returns nothing for a line with no length or too few points', () => {
++    expect(shorelineSections([[83.3, 17.7]])).toEqual([]);
++    expect(shorelineSections([[83.3, 17.7], [83.3, 17.7]])).toEqual([]);
++    expect(shorelineSections([[83.3, 17.7], [83.31, 17.7]], 99)).toEqual([]);
++  });
++
++  it('detects a self-crossing ring', () => {
++    const bowtie: Position[] = [[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]];
++    expect(ringIsSimple(bowtie)).toBe(false);
++    expect(ringIsSimple([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]])).toBe(true);
++  });
++});
++
++describe('simulated demonstration zones', () => {
++  it('gives every beach four sections A to D with green, orange, red and gray all present', () => {
++    for (const beach of withBearing) {
++      const zones = buildSimulatedZones(beach.id);
++      expect(zones).toHaveLength(4);
++      expect(zones.map((z) => z.section)).toEqual(['A', 'B', 'C', 'D']);
++      expect(zones.map((z) => displayLevel(z).level).sort()).toEqual(['gray', 'green', 'orange', 'red']);
++      for (const z of zones) {
++        expect(z.source).toBe('simulated');
++        expect(isValidZone(z)).toBe(true);
++        expect(z.name).toContain(`Zone ${z.section}`);
++        expect(z.geometryBasis?.accuracy).toBe('illustrative');
++      }
++    }
++  });
++
++  it('arranges the sections one after another along the shore', () => {
++    const zones = buildSimulatedZones(withBearing[0].id);
++    const centres = zones.map((z) => (z.geometry.type === 'Polygon' ? ringCentre(z.geometry.coordinates[0] as Position[]) : [0, 0]));
++    for (let i = 1; i < centres.length; i += 1) {
++      const gap = distanceKm(centres[i - 1][1], centres[i - 1][0], centres[i][1], centres[i][0]);
++      expect(Math.abs(gap - (2 * APPROX_HALF_LENGTH_KM) / 4)).toBeLessThan(0.01);
++    }
++  });
++
++  it('only attaches sample readings to zones that have them, and never for the unassessed zone', () => {
++    const zones = buildSimulatedZones(withBearing[0].id);
++    for (const z of zones) {
++      if (displayLevel(z).level === 'gray') expect(z.sampleReadings).toBeUndefined();
++      else expect(z.sampleReadings).toBeDefined();
++    }
++  });
++
++  it('builds nothing for a beach with no shoreline', () => {
++    expect(buildSimulatedZones('atlantis')).toEqual([]);
++    expect(buildSimulatedZones(withBearing[0].id, () => undefined)).toEqual([]);
++  });
++});
++
++describe('live beach-wide indicator zone', () => {
++  const id = withBearing[0].id;
++  const input = { level: 'green' as const, reasons: ['Wave height is low.'], modelTime: '2026-10-26T10:00:00Z' };
++
++  it('is one band along the whole shoreline, not divided into sections', () => {
++    const zone = buildLiveIndicatorZone(id, input);
++    if (!zone) throw new Error('missing');
++    expect(zone.section).toBeUndefined();
++    expect(zone.source).toBe('live-model');
++    expect(isValidZone(zone)).toBe(true);
++    const line = approximateShoreline(id);
++    if (!line || zone.geometry.type !== 'Polygon') throw new Error('missing');
++    for (const km of [0.1, APPROX_HALF_LENGTH_KM, 2 * APPROX_HALF_LENGTH_KM - 0.1]) expect(pointInRing(pointAtDistance(line.points, km), zone.geometry.coordinates[0] as Position[])).toBe(true);
++  });
++
++  it('has no geometry for a beach without a shoreline', () => {
++    expect(buildLiveIndicatorZone('atlantis', input)).toBeNull();
++    expect(buildLiveIndicatorZone(id, input, () => undefined)).toBeNull();
++  });
++});
+diff --git a/tests/map-basemaps.test.ts b/tests/map-basemaps.test.ts
+new file mode 100644
+index 0000000..9df12e1
+--- /dev/null
++++ b/tests/map-basemaps.test.ts
+@@ -0,0 +1,98 @@
++import { describe, expect, it } from 'vitest';
++import { BEACHES } from '../shared/geo/beaches';
++import { seawardBearing } from '../shared/geo/coast';
++import { approximateShoreline, pointInRing, type Position } from '../shared/geo/shoreline';
++import { buildSimulatedZones, buildLiveIndicatorZone, type BeachZone } from '../shared/geo/zones';
++import {
++  DEFAULT_SATELLITE_URL,
++  FIT_MAX_ZOOM,
++  MAP_MAX_ZOOM,
++  STREET_URL,
++  TILE_ERRORS_BEFORE_FALLBACK,
++  attributionFor,
++  fallbackAfterFailure,
++  getBasemaps,
++  isValidTileTemplate,
++} from '../src/features/map/basemaps';
++import { ZONE_STATUS_SHORT, zoneLabelParts, zoneLabelPoint } from '../src/features/map/zoneLabels';
++
++describe('basemaps', () => {
++  const maps = getBasemaps();
++
++  it('defaults to satellite imagery with the Esri credit, and needs no API key', () => {
++    expect(maps.satellite.url).toBe(DEFAULT_SATELLITE_URL);
++    for (const token of ['{z}', '{y}', '{x}']) expect(maps.satellite.url).toContain(token);
++    expect(maps.satellite.attribution.map((p) => p.text).join(' ')).toContain('Esri');
++    for (const url of [maps.satellite.url, maps.street.url]) expect(url).not.toMatch(/key=|token=|apikey/i);
++    expect(maps.street.url).toBe(STREET_URL);
++    expect(maps.street.attribution.map((p) => p.text).join(' ')).toContain('OpenStreetMap');
++  });
++
++  it('never fits closer than the last real satellite zoom, so empty tiles are not requested for the fit', () => {
++    expect(FIT_MAX_ZOOM).toBeLessThanOrEqual(maps.satellite.maxNativeZoom);
++    expect(MAP_MAX_ZOOM).toBeGreaterThanOrEqual(FIT_MAX_ZOOM);
++  });
++
++  it('accepts a custom https tile template and uses its own attribution', () => {
++    const custom = getBasemaps({ VITE_SATELLITE_TILE_URL: 'https://tiles.example.org/{z}/{x}/{y}.jpg', VITE_SATELLITE_ATTRIBUTION: 'Imagery © Example' });
++    expect(custom.satellite.url).toBe('https://tiles.example.org/{z}/{x}/{y}.jpg');
++    expect(custom.satellite.attribution[0].text).toBe('Imagery © Example');
++  });
++
++  it('ignores an unsafe or malformed custom template and keeps the default', () => {
++    for (const bad of ['http://tiles.example.org/{z}/{x}/{y}.jpg', 'https://tiles.example.org/{z}/{x}.jpg', 'javascript:alert(1)', '', undefined]) {
++      expect(isValidTileTemplate(bad)).toBe(false);
++      expect(getBasemaps({ VITE_SATELLITE_TILE_URL: bad }).satellite.url).toBe(DEFAULT_SATELLITE_URL);
++    }
++  });
++
++  it('falls back from satellite to the street map and says so; the street map has no further fallback', () => {
++    const sat = fallbackAfterFailure('satellite');
++    expect(sat.next).toBe('street');
++    expect(sat.notice).toMatch(/street map/i);
++    expect(fallbackAfterFailure('street').next).toBeNull();
++  });
++
++  it('does not switch basemap on a single failed tile', () => {
++    expect(TILE_ERRORS_BEFORE_FALLBACK).toBeGreaterThanOrEqual(2);
++  });
++
++  it('credits OpenStreetMap for the coastline only when the outlines came from it', () => {
++    expect(attributionFor(maps.satellite, 'approximate-bearing').map((p) => p.text).join(' ')).not.toContain('Coastline');
++    expect(attributionFor(maps.satellite, null).length).toBe(maps.satellite.attribution.length);
++    expect(attributionFor(maps.satellite, 'osm-coastline').map((p) => p.text).join(' ')).toContain('Coastline © OpenStreetMap');
++  });
++});
++
++describe('on-map zone labels', () => {
++  const id = BEACHES.filter((b) => seawardBearing(b.id) !== undefined)[0].id;
++  const zones = buildSimulatedZones(id);
++
++  it('shows the section letter, plain-words status and a SIM tag on simulated zones', () => {
++    for (const zone of zones) {
++      const parts = zoneLabelParts(zone);
++      expect(parts.id).toBe(zone.section);
++      expect(parts.simulated).toBe(true);
++      expect(Object.values(ZONE_STATUS_SHORT)).toContain(parts.status);
++      expect(parts.ariaLabel).toMatch(/Simulated/);
++    }
++  });
++
++  it('labels the live indicator as beach-wide, with no section letter and no SIM tag', () => {
++    const live = buildLiveIndicatorZone(id, { level: 'orange', reasons: ['x'], modelTime: null }) as BeachZone;
++    const parts = zoneLabelParts(live);
++    expect(parts.id).toBeNull();
++    expect(parts.simulated).toBe(false);
++    expect(parts.status).toMatch(/^Beach-wide/);
++  });
++
++  it('puts each label inside its own zone', () => {
++    const line = approximateShoreline(id);
++    expect(line).toBeDefined();
++    for (const zone of zones) {
++      const point = zoneLabelPoint(zone);
++      if (!point || zone.geometry.type !== 'Polygon') throw new Error('missing label point');
++      expect(pointInRing([point[1], point[0]] as Position, zone.geometry.coordinates[0] as Position[])).toBe(true);
++    }
++  });
++});

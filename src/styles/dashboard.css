@@ -1010,7 +1010,8 @@ html:has(.cc-shell) {
   box-shadow: var(--ds-shadow-sm);
 }
 .cc-brand__name {
-  font: 800 17px/1.2 var(--ds-font-head);
+  font: 700 25px/1 var(--font-brand);
+  letter-spacing: -0.025em;
 }
 .cc-brand__sub {
   font-size: 12px;

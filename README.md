@@ -106,3 +106,13 @@ validated for any particular beach and is not an official assessment.
 
 No regional permissions are enforced: choosing a region in the authority dashboard filters what is shown
 and does not grant or restrict access.
+
+## Beach map and safety zones
+
+Both dashboards share one satellite-based Leaflet map (`src/features/map/`) and one zone model
+(`shared/geo/`). Demonstration mode draws four clearly labelled SIMULATED sections (A to D) along the
+shoreline. Live mode draws one beach-wide indicator from the real marine forecast, because the forecast has
+no detail within a beach. Zone outlines are **illustrative and not surveyed** unless they are replaced with
+mapped coastline data (`npx tsx scripts/fetch-shorelines.ts`) and, for authority-confirmed boundaries, with
+verified zone records. See [docs/map-geometry.md](docs/map-geometry.md) for sources, accuracy, tile-provider
+terms and the optional `VITE_SATELLITE_TILE_URL` setting.

@@ -1,0 +1,25 @@
+ .env.example                       |   7 [32m+[m
+ README.md                          |  10 [32m++[m
+ api/risk.ts                        |   6 [32m+[m
+ server/marine/openMeteo.ts         | 266 [32m++++++++++++++++++[m[31m-----------------[m
+ server/marine/service.ts           |  73 [32m+++++++++[m[31m-[m
+ server/risk/engine.ts              | 227 [32m+++++++++++++++++[m[31m-------------[m
+ server/services/marineStorage.ts   |  15 [32m+[m[31m-[m
+ server/types/marine.ts             |  12 [32m++[m
+ shared/geo/zones.ts                | 265 [32m++++++++++++++++++++++[m[31m-------------[m
+ src/features/map/BeachMap.tsx      | 279 [32m+++++++++++++++++++++++++++++[m[31m--------[m
+ src/features/map/BeachZoneMap.tsx  |  71 [32m++++++++[m[31m--[m
+ src/features/map/ZonePanels.tsx    | 119 [32m++++++++++++++[m[31m--[m
+ src/features/monitoring/panels.tsx |   8 [32m+[m[31m-[m
+ src/styles/shared.css              | 124 [32m+++++++++++++++++[m
+ src/tourist/BeachView.tsx          |   2 [32m+[m[31m-[m
+ src/tourist/ConditionTiles.tsx     |  11 [32m+[m[31m-[m
+ src/tourist/RiskCard.tsx           |   6 [32m+[m[31m-[m
+ src/tourist/types.ts               |  10 [32m++[m
+ src/types/marine.ts                |   5 [32m+[m
+ tests/demo-data.test.ts            |  11 [32m+[m[31m-[m
+ tests/geo-zones.test.ts            |  69 [32m+++++++[m[31m--[m
+ tests/marine-beaches.test.ts       |  13 [32m+[m[31m-[m
+ tests/risk-engine.test.ts          |  59 [32m+++++++[m[31m-[m
+ tests/risk.test.ts                 |   6 [32m+[m
+ 24 files changed, 1236 insertions(+), 438 deletions(-)

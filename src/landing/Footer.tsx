@@ -6,7 +6,7 @@ export function Footer() {
     <footer className="bs-footer">
       <div className="bs-container bs-footer__grid">
         <div className="bs-footer__about">
-          <p className="bs-label">BEACH SAFETY INTELLIGENCE PLATFORM</p>
+          <p className="bs-footer__brand">Alai</p>
           <p className="bs-body-md bs-muted">
             One platform. Safer beaches across India. A hackathon prototype, not an official warning system and not affiliated with any government body.
           </p>

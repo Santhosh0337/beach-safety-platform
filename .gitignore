@@ -29,3 +29,5 @@ Thumbs.db
 !.vscode/extensions.json
 .idea
 dist-server/
+# Local Overpass response cache
+.shoreline-cache/

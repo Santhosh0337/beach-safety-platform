@@ -376,17 +376,14 @@ html:has(.bs-landing) {
 }
 
 .bs-brand__text {
-  font-family: var(--bs-font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 16px;
-  letter-spacing: 1.2px;
+  font: 700 28px/1 var(--font-brand);
+  letter-spacing: -0.025em;
   white-space: nowrap;
 }
 
-.bs-brand__sub {
-  color: var(--bs-secondary);
-  font-weight: 400;
+.bs-footer__brand {
+  font: 700 28px/1.1 var(--font-brand);
+  letter-spacing: -0.025em;
 }
 
 .bs-nav__links {
@@ -394,7 +391,7 @@ html:has(.bs-landing) {
   align-items: center;
   flex: none;
   gap: 24px;
-  margin: 0 0 0 auto;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -494,8 +491,7 @@ html:has(.bs-landing) {
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  min-height: max(100svh, 680px);
+  /* Let the content determine the height; no leftover space from the old notice. */
   overflow: hidden;
   scroll-margin-top: 0;
   /* Fallback if the canvas cannot run: faint horizon haze plus a few static thin lines. */
@@ -554,8 +550,8 @@ html:has(.bs-landing) {
 .bs-hero__content {
   position: relative;
   z-index: 2;
-  padding-top: calc(var(--bs-nav-h) + clamp(32px, 8vh, 96px));
-  padding-bottom: 32px;
+  padding-top: calc(var(--bs-nav-h) + clamp(32px, 7vh, 80px));
+  padding-bottom: clamp(44px, 8vh, 80px);
 }
 
 .bs-hero__eyebrow {
@@ -573,22 +569,7 @@ html:has(.bs-landing) {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 40px;
-}
-
-.bs-hero__foot {
-  position: relative;
-  z-index: 2;
-  margin-top: auto;
-  padding-bottom: 24px;
-}
-
-.bs-notice {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  max-width: 460px;
+  margin-top: 32px;
 }
 
 /* ---- sections ------------------------------------------------------------------------------ */
@@ -1000,12 +981,6 @@ html:has(.bs-landing) {
   }
 }
 
-@media (max-width: 420px) {
-  .bs-brand__sub {
-    display: none;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .bs-landing *,
   .bs-landing *::before,
@@ -1058,6 +1033,13 @@ html:has(.bs-landing) {
 
   display: flex;
   align-items: center;
+}
+
+/* Keep the primary links together; use the flexible space between the
+   navigation group and the theme/dashboard controls instead. */
+.bs-nav__bar > .bs-nav__theme {
+  flex: none;
+  margin-left: auto;
 }
 
 .bs-nav__theme--panel {

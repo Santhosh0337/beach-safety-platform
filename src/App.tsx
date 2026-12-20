@@ -90,10 +90,10 @@ export default function App() {
   useEffect(() => {
     document.title =
       path === '/dashboard'
-        ? 'Coastal Command · Beach Safety Intelligence Platform'
+        ? 'Authority dashboard · Alai'
         : path === '/tourist'
-          ? 'Beach Conditions · Beach Safety'
-          : 'Beach Safety Intelligence Platform';
+          ? 'Beach Conditions · Alai'
+          : 'Alai · Coastal Safety Intelligence';
   }, [path]);
 
   if (path === '/tourist') {

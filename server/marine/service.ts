@@ -2,6 +2,7 @@ import type {
   BeachCoordinates,
   MarineConditions,
 } from '../types/marine.js';
+import { gridProblem } from './seaCells.js';
 
 /**
  * Marine conditions service.
@@ -25,6 +26,12 @@ export const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
 
 /** After a failed provider call, do not retry the provider for this long. */
 export const FAILURE_BACKOFF_MS = 30 * 1000;
+
+/**
+ * After the provider cannot supply a reliable grid point for a beach (a coverage problem, not an
+ * outage), do not ask again for this long.
+ */
+export const COVERAGE_BACKOFF_MS = 30 * 60 * 1000;
 
 export const MARINE_NOTICE =
   'Modelled forecast values for the surrounding sea area. These are not direct sensor observations, ' +
@@ -62,6 +69,14 @@ export interface MarineApiBody {
     fetchedAgeSeconds: number;
     /** Model grid point used by the provider. It can differ from the beach coordinates. */
     gridPoint: { latitude: number; longitude: number };
+    /** Distance from the beach reference point to the grid point, km. Null for older records. */
+    gridDistanceKm: number | null;
+    /** How the grid point was chosen. Null for older records. */
+    gridSelection: 'nearest-sea-cell' | 'offshore-probe' | null;
+    /** Point actually sent to the provider. Null for older records. */
+    requestPoint: { latitude: number; longitude: number } | null;
+    /** Returned fields that failed validation and were dropped. */
+    qualityNotes: string[];
     waveHeightM: number | null;
     wavePeriodSeconds: number | null;
     waveDirectionDegrees: number | null;
@@ -79,7 +94,7 @@ export interface MarineApiBody {
 }
 
 export interface MarineApiError {
-  error: 'unknown_beach' | 'missing_beach_id' | 'marine_data_unavailable';
+  error: 'unknown_beach' | 'missing_beach_id' | 'marine_data_unavailable' | 'marine_coverage_unavailable';
   message: string;
   beachId?: string;
   retryable: boolean;
@@ -171,6 +186,10 @@ export function toApiBody(
         latitude: record.coordinates.latitude,
         longitude: record.coordinates.longitude,
       },
+      gridDistanceKm: numberOrNull(record.gridDistanceKm),
+      gridSelection: record.gridSelection ?? null,
+      requestPoint: record.requestPoint ?? null,
+      qualityNotes: Array.isArray(record.qualityNotes) ? record.qualityNotes : [],
       waveHeightM: numberOrNull(record.waveHeightM),
       wavePeriodSeconds: numberOrNull(record.wavePeriodSeconds),
       waveDirectionDegrees: numberOrNull(record.waveDirectionDegrees),
@@ -187,9 +206,27 @@ export function toApiBody(
   };
 }
 
+/**
+ * A stored record is served only if it demonstrably belongs to THIS beach: same id, known source,
+ * a readable model time and retrieval time, and a grid point that still passes validation against
+ * the beach's current coordinates. Anything else is ignored, so one beach's record can never be
+ * shown for another, even if the database holds a mislabelled or outdated document.
+ */
+export function isUsableRecord(record: MarineConditions | null, beach: BeachCoordinates): record is MarineConditions {
+  if (!record) return false;
+  if (record.beachId !== beach.beachId) return false;
+  if (record.source !== 'open-meteo-marine') return false;
+  if (normalizeUtcTimestamp(record.observedAt) === null) return false;
+  if (Number.isNaN(Date.parse(record.fetchedAt))) return false;
+  const grid = record.coordinates;
+  if (!grid) return false;
+  return gridProblem(beach, grid.latitude, grid.longitude) === null;
+}
+
 export function createMarineService(deps: MarineDeps) {
   const inFlight = new Map<string, Promise<MarineResult>>();
   const lastFailureAt = new Map<string, number>();
+  const lastCoverageFailureAt = new Map<string, number>();
 
   const log = (message: string, error?: unknown) => deps.log?.(message, error);
 
@@ -207,6 +244,20 @@ export function createMarineService(deps: MarineDeps) {
     };
   }
 
+  function coverageUnavailable(beachId: string): MarineResult {
+    return {
+      ok: false,
+      httpStatus: 503,
+      body: {
+        error: 'marine_coverage_unavailable',
+        message:
+          'Marine forecast coverage is unavailable for this location. No reliable offshore model grid point could be established, so no forecast is shown and no other beach\u2019s forecast is used instead.',
+        beachId,
+        retryable: false,
+      },
+    };
+  }
+
   async function resolve(beach: BeachCoordinates): Promise<MarineResult> {
     const { beachId } = beach;
 
@@ -220,8 +271,11 @@ export function createMarineService(deps: MarineDeps) {
       log(`marine: could not read stored record for ${beachId}`, error);
     }
 
+    if (stored && !isUsableRecord(stored, beach)) {
+      log(`marine: ignoring a stored record that does not match ${beachId}`);
+      stored = null;
+    }
     const storedFetchedMs = stored ? Date.parse(stored.fetchedAt) : NaN;
-    if (stored && Number.isNaN(storedFetchedMs)) stored = null;
 
     // 1. Recent stored record: no upstream call.
     if (stored && deps.now() - storedFetchedMs < CACHE_TTL_MS) {
@@ -231,13 +285,17 @@ export function createMarineService(deps: MarineDeps) {
 
     // 2. Try the provider unless it failed very recently.
     const lastFailure = lastFailureAt.get(beachId);
+    const lastCoverage = lastCoverageFailureAt.get(beachId);
+    const coverageBackingOff = lastCoverage !== undefined && deps.now() - lastCoverage < COVERAGE_BACKOFF_MS;
     const backingOff =
-      lastFailure !== undefined && deps.now() - lastFailure < FAILURE_BACKOFF_MS;
+      coverageBackingOff || (lastFailure !== undefined && deps.now() - lastFailure < FAILURE_BACKOFF_MS);
+    let coverageProblem = coverageBackingOff;
 
     if (!backingOff) {
       try {
         const fresh = await deps.fetchFresh(beach);
         lastFailureAt.delete(beachId);
+        lastCoverageFailureAt.delete(beachId);
 
         let persisted = true;
         let warning: string | null = null;
@@ -253,7 +311,12 @@ export function createMarineService(deps: MarineDeps) {
         const body = toApiBody(fresh, deps.now(), 'refreshed', persisted, warning);
         if (body) return { ok: true, httpStatus: 200, body };
       } catch (error) {
-        lastFailureAt.set(beachId, deps.now());
+        if (error instanceof Error && error.name === 'MarineCoverageError') {
+          coverageProblem = true;
+          lastCoverageFailureAt.set(beachId, deps.now());
+        } else {
+          lastFailureAt.set(beachId, deps.now());
+        }
         log(`marine: provider fetch failed for ${beachId}`, error);
       }
     }
@@ -267,7 +330,7 @@ export function createMarineService(deps: MarineDeps) {
       if (body) return { ok: true, httpStatus: 200, body };
     }
 
-    return unavailable(beachId);
+    return coverageProblem ? coverageUnavailable(beachId) : unavailable(beachId);
   }
 
   async function getConditions(

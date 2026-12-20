@@ -1,5 +1,4 @@
 import { OceanWaves } from '../components/ocean/OceanWaves';
-import { Arrow } from './ui';
 
 export function Hero() {
   return (
@@ -15,7 +14,7 @@ export function Hero() {
           <span className="bs-line">Smarter coastal awareness.</span>
         </h1>
         <p className="bs-body-lg bs-hero__lead">
-          An integrated beach safety intelligence prototype for visitors and coastal authorities across
+          Alai is a coastal safety intelligence prototype for visitors and coastal authorities across
           India: modelled sea conditions, beach-zone information and hazard reports, explained in plain terms.
         </p>
         <div className="bs-actions">
@@ -31,18 +30,6 @@ export function Hero() {
         </div>
       </div>
 
-      <div className="bs-container bs-hero__foot">
-        <div className="bs-card bs-notice" role="note">
-          <p className="bs-label">PROTOTYPE</p>
-          <p className="bs-body-sm-text">
-            Nothing on this page is live data. This is not an official warning system and must
-            not be used in an emergency.
-          </p>
-          <a className="bs-tertiary" href="#risk">
-            How risk is explained <Arrow />
-          </a>
-        </div>
-      </div>
     </section>
   );
 }

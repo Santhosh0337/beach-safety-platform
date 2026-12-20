@@ -120,6 +120,12 @@ export function createRiskHandler(service: RiskHandlerDependencies) {
         evidenceStatus,
         waveHeightM: result.body.data.waveHeightM,
         modelAgeSeconds: result.body.data.modelAgeSeconds,
+        wavePeriodSeconds: result.body.data.wavePeriodSeconds,
+        waveDirectionDegrees: result.body.data.waveDirectionDegrees,
+        windWaveHeightM: result.body.data.windWaveHeightM,
+        swellWaveHeightM: result.body.data.swellWaveHeightM,
+        swellWavePeriodSeconds: result.body.data.swellWavePeriodSeconds,
+        seaSurfaceTemperatureC: result.body.data.seaSurfaceTemperatureC,
         criticalHazardConfirmed,
       });
 

@@ -46,10 +46,15 @@ describe('simulated demonstration data', () => {
     }
   });
 
-  it('never presents a simulated zone as safe', () => {
+  it('labels every simulated zone, including the green ones, as simulated demonstration data', () => {
+    // Demonstration mode deliberately shows green, orange, red and gray so the map can be demonstrated.
+    // A green simulated zone is therefore allowed, but it must always carry the SIMULATED source and note.
     for (const zone of SIMULATED_ZONES) {
-      expect(zone.classification).not.toBe('low');
-      expect(displayLevel(zone).level).not.toBe('green');
+      expect(zone.source).toBe('simulated');
+      if (zone.classification === 'low') {
+        expect(displayLevel(zone).level).toBe('green');
+        expect(displayLevel(zone).note).toContain('SIMULATED');
+      }
     }
   });
 
