@@ -1,6 +1,6 @@
 import {afterEach,it,expect,vi} from 'vitest';
 vi.mock("../server/db/mongodb",()=>({getDb:vi.fn()}));
-import {weather,windReading} from '../server/coast';
+import {weather,windReading,metReading,retryTime} from '../server/coast';
 const units={wind_speed_10m:'km/h',wind_gusts_10m:'km/h'};
 const now=Math.floor(Date.now()/1000);
 const data={hourly_units:units,hourly:{time:[now-3601,now-60,now+60],wind_speed_10m:[10,9,20],wind_gusts_10m:[11,14,21]}};
@@ -23,12 +23,31 @@ it('shares concurrent retries and caches recovered forecasts',async()=>{
   expect(await weather(beach)).toEqual(results[1]);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
-it('backs off on quota errors',async()=>{
-  vi.spyOn(console,'warn').mockImplementation(()=>{});
-  const fetch=vi.fn().mockResolvedValue(new Response(null,{status:429}));
+it("backs off across beaches and caches the backup",async()=>{
+  vi.spyOn(console,"warn").mockImplementation(()=>{});
+  const payload={properties:{meta:{units:{wind_speed:'m/s'}},timeseries:[
+    {time:new Date().toISOString(),data:{instant:{details:{wind_speed:5}}}}
+  ]}};
+  const fetch=vi.fn().mockResolvedValueOnce(new Response(null,{status:429}))
+    .mockImplementation(async()=>Response.json(payload));
   vi.stubGlobal('fetch',fetch);
   const beach={id:'limited',lat:12,lng:80};
-  expect(await weather(beach)).toBeNull();
-  expect(await weather(beach)).toBeNull();
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await weather(beach)).toMatchObject({source:'met.no',wind:18,gust:null});
+  await weather(beach);
+  await weather({...beach,id:'another'});
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch.mock.calls.slice(1).every(([url])=>url.startsWith('https://api.met.no/'))).toBe(true);
+});
+it('honors both Retry-After formats',()=>{
+  expect(retryTime('600',0)).toBe(600000);
+  expect(retryTime(new Date(720000).toUTCString(),0)).toBe(720000);
+  expect(retryTime(null,0)).toBe(300000);
+});
+it('rejects stale, future and incorrectly labelled fallback wind',()=>{
+  const read=(time:number,unit:string)=>metReading({properties:{
+    meta:{units:{wind_speed:unit}},timeseries:[{time:new Date(time).toISOString(),data:{instant:{details:{wind_speed:3}}}}]
+  }},3600000);
+  expect(read(0,'m/s')).toBeNull();
+  expect(read(3600001,'m/s')).toBeNull();
+  expect(read(3600000,'km/h')).toBeNull();
 });

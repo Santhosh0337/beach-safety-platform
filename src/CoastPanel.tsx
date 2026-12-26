@@ -27,7 +27,15 @@ export function CoastPanel({beachId,manage=false}:{beachId:string;manage?:boolea
         <p>Entered {date(n.issued)} · Review by {date(n.expires)} · <a href={n.source} target="_blank" rel="noreferrer">Check source</a></p>
         {manage&&<button className="ds-btn" disabled={busy} onClick={async()=>{if(window.confirm('Withdraw this public notice?')&&await send(path,{id:n.id},'PATCH')) {window.dispatchEvent(new Event('alai-risk'));reload();}}}>Withdraw</button>}
       </article>)}
-      <p>{data.weather?(data.weather.hourly?'Open-Meteo hourly model · ':'Open-Meteo model · ')+date(data.weather.time)+' · Wind '+data.weather.wind+' km/h · Gusts '+data.weather.gust+' km/h':'Wind forecast unavailable.'} Wind is shown for context only.</p>
+      {data.weather?<p>
+        {data.weather.source==='met.no'?<>
+          <a href="https://api.met.no/weatherapi/locationforecast/2.0/documentation">MET Norway</a> · Backup model ·
+          {' '}<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Converted from m/s
+        </>:data.weather.hourly?'Open-Meteo hourly model':'Open-Meteo model'}
+        {' · '}{date(data.weather.time)} · Wind {data.weather.wind} km/h
+        {data.weather.gust===null?' · Gusts unavailable':' · Gusts '+data.weather.gust+' km/h'}.
+        Wind is shown for context only.
+      </p>:<p>Wind forecast unavailable. Try refreshing later.</p>}
       <p>Fishing · {data.notices.some(n=>['Closure','Fishing restriction','Critical hazard'].includes(n.topic))?'Restriction or critical notice recorded. Review the source.':'Suitability unknown. No fishing clearance is implied.'}</p>
       <details><summary>Recent beach assessments ({data.history.length})</summary>
         <p>On-demand snapshots, latest 12. Historical levels do not describe current conditions.</p>
