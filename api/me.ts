@@ -1,7 +1,7 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateClerkRequest } from '../server/auth/clerk.js';
-import { getUserRole } from '../server/auth/roles.js';
+import { getUserAccess } from '../server/auth/roles.js';
 
 export default async function handler(
   req: VercelRequest,
@@ -30,14 +30,14 @@ export default async function handler(
       return;
     }
 
-    const role = await getUserRole(auth.userId);
+    const access = await getUserAccess(auth.userId);
 
     res.status(200).json({
       userId: auth.userId,
-      role,
+      ...access,
     });
   } catch (error) {
-    console.error('GET /api/me failed:', error);
+    console.error('GET /api/me failed:', error instanceof Error ? error.name : 'Unknown error');
     res.status(500).json({ error: 'Unable to retrieve user profile' });
   }
 }

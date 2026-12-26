@@ -5,13 +5,13 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 const {
   authenticateClerkRequest,
   createHazardReport,
-  getUserRole,
+  getUserAccess,
   listHazardReports,
   updateHazardReportStatus,
 } = vi.hoisted(() => ({
   authenticateClerkRequest: vi.fn(),
   createHazardReport: vi.fn(),
-  getUserRole: vi.fn(),
+  getUserAccess: vi.fn(),
   listHazardReports: vi.fn(),
   updateHazardReportStatus: vi.fn(),
 }));
@@ -21,7 +21,7 @@ vi.mock('../server/auth/clerk', () => ({
 }));
 
 vi.mock('../server/auth/roles', () => ({
-  getUserRole,
+  getUserAccess,
 }));
 
 vi.mock('../server/tourist/records', () => ({
@@ -73,11 +73,11 @@ function createRes() {
   };
 }
 
-async function call(method: string, body?: unknown) {
+async function call(method: string, body?: unknown, url?: string) {
   const res = createRes();
 
   await handler(
-    { method, body } as unknown as VercelRequest,
+    { method, body, url } as unknown as VercelRequest,
     res as unknown as VercelResponse,
   );
 
@@ -114,7 +114,7 @@ function sampleReport(overrides: Record<string, unknown> = {}) {
 describe('/api/reports', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getUserRole.mockResolvedValue('tourist');
+    getUserAccess.mockResolvedValue({ role: 'tourist', authorityScope: null });
   });
 
   describe('method handling and authentication', () => {
@@ -230,7 +230,7 @@ describe('/api/reports', () => {
   describe('GET /api/reports', () => {
     it('allows authorities to list reports', async () => {
       authenticateAs('authority_user');
-      getUserRole.mockResolvedValue('authority');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: 'national' });
       listHazardReports.mockResolvedValue([sampleReport()]);
 
       const res = await call('GET');
@@ -251,7 +251,7 @@ describe('/api/reports', () => {
 
     it('denies report listing to tourists', async () => {
       authenticateAs('tourist_user');
-      getUserRole.mockResolvedValue('tourist');
+      getUserAccess.mockResolvedValue({ role: 'tourist', authorityScope: null });
 
       const res = await call('GET');
 
@@ -260,10 +260,41 @@ describe('/api/reports', () => {
     });
   });
 
+  describe('Regional authorization', () => {
+    it('denies unassigned legacy authorities before reading reports', async () => {
+      authenticateAs('authority_user');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: null });
+      expect((await call('GET')).statusCode).toBe(403);
+      expect(listHazardReports).not.toHaveBeenCalled();
+    });
+    it('restricts the list query before applying the database limit', async () => {
+      authenticateAs('authority_user');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: ['AP'] });
+      listHazardReports.mockResolvedValue([]);
+      expect((await call('GET')).statusCode).toBe(200);
+      expect(listHazardReports).toHaveBeenCalledWith(['rushikonda', 'rk-beach', 'yarada', 'suryalanka']);
+    });
+    it('rejects a beach outside the assignment', async () => {
+      authenticateAs('authority_user');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: ['AP'] });
+      expect((await call('GET', undefined, '/api/reports?beachId=marina-chennai')).statusCode).toBe(403);
+      expect(listHazardReports).not.toHaveBeenCalled();
+    });
+    it('passes authorized beach IDs to the atomic PATCH operation, not client scope', async () => {
+      authenticateAs('authority_user');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: ['AP'] });
+      updateHazardReportStatus.mockResolvedValue({ success: false, reason: 'not-found' });
+      expect((await call('PATCH', { id: reportId, status: 'under-review', allowedBeachIds: ['marina-chennai'] })).statusCode).toBe(404);
+      expect(updateHazardReportStatus).toHaveBeenCalledWith(expect.objectContaining({
+        allowedBeachIds: ['rushikonda', 'rk-beach', 'yarada', 'suryalanka'],
+      }));
+    });
+  });
+
   describe('PATCH /api/reports', () => {
     it('denies status updates to non-authorities', async () => {
       authenticateAs('tourist_user');
-      getUserRole.mockResolvedValue('tourist');
+      getUserAccess.mockResolvedValue({ role: 'tourist', authorityScope: null });
 
       const res = await call('PATCH', {
         id: reportId,
@@ -276,7 +307,7 @@ describe('/api/reports', () => {
 
     it('rejects malformed report IDs', async () => {
       authenticateAs('authority_user');
-      getUserRole.mockResolvedValue('authority');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: 'national' });
 
       const res = await call('PATCH', {
         id: 'not-an-object-id',
@@ -289,7 +320,7 @@ describe('/api/reports', () => {
 
     it('rejects submitted as an update status', async () => {
       authenticateAs('authority_user');
-      getUserRole.mockResolvedValue('authority');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: 'national' });
 
       const res = await call('PATCH', {
         id: reportId,
@@ -302,7 +333,7 @@ describe('/api/reports', () => {
 
     it('returns 404 when the report does not exist', async () => {
       authenticateAs('authority_user');
-      getUserRole.mockResolvedValue('authority');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: 'national' });
       updateHazardReportStatus.mockResolvedValue({
         success: false,
         reason: 'not-found',
@@ -318,7 +349,7 @@ describe('/api/reports', () => {
 
     it('returns 409 for an invalid status transition', async () => {
       authenticateAs('authority_user');
-      getUserRole.mockResolvedValue('authority');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: 'national' });
       updateHazardReportStatus.mockResolvedValue({
         success: false,
         reason: 'invalid-transition',
@@ -340,7 +371,7 @@ describe('/api/reports', () => {
 
     it('updates status and returns audit history for authorities', async () => {
       authenticateAs('authority_user');
-      getUserRole.mockResolvedValue('authority');
+      getUserAccess.mockResolvedValue({ role: 'authority', authorityScope: 'national' });
 
       const changedAt = new Date('2026-10-27T12:30:00.000Z');
       const updatedReport = sampleReport({
@@ -371,6 +402,7 @@ describe('/api/reports', () => {
         id: expect.objectContaining({}),
         status: 'under-review',
         changedBy: 'authority_user',
+        allowedBeachIds: expect.arrayContaining(['rushikonda']),
       });
 
       expect(res.body).toMatchObject({

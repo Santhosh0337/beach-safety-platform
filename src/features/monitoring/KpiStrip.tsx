@@ -58,7 +58,7 @@ export function KpiStrip({ beach, marine, showSimulated }: { beach: Beach; marin
       sub: verified.length > 0 ? 'Verified, shown red' : simulatedHigh > 0 ? 'Simulated demonstration only' : 'Nothing is assumed',
       sim: verified.length === 0 && simulatedHigh > 0,
     },
-    { label: 'Incidents and advisories', value: 'Not connected', sub: 'No feed is connected' },
+    { label: 'External alerts', value: 'Not connected', sub: 'Private records are separate' },
   ];
 
   return (

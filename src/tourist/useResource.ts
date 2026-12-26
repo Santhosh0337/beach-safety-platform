@@ -16,13 +16,32 @@ export function useResource<T>(path: string, authenticated: boolean) {
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
+    const inbox = path === '/api/field?inbox=1';
+    const desk = path.startsWith('/api/field?beachId=') && !path.includes('roster');
+    if (!desk && !inbox && !path.startsWith('/api/risk?')) return;
+    const eventName = desk ? 'alai-desk' : inbox ? 'alai-inbox' : 'alai-risk';
+    const update = () => setVersion(value => value + 1);
+    window.addEventListener(eventName, update);
+    const tick = () => { if (!document.hidden) update(); };
+    const timer = window.setInterval(tick, inbox || desk ? 30_000 : 5 * 60_000);
+    if(inbox || desk) document.addEventListener('visibilitychange',tick);
+    return () => {
+      window.removeEventListener(eventName, update);
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange',tick);
+    };
+  }, [path]);
+
+  useEffect(() => {
     if (authenticated && !isLoaded) return;
 
     let active = true;
     const controller = new AbortController();
 
     async function load() {
-      setState({ kind: 'loading' });
+      // Field panels are keyed by session and beach. Keep forms mounted during polling.
+      const polling=path.startsWith('/api/field?') && !path.includes('roster');
+      setState(old=>polling && old.kind==='ok' ? old : {kind:'loading'});
 
       try {
         const headers: Record<string, string> = {};
@@ -44,7 +63,7 @@ export function useResource<T>(path: string, authenticated: boolean) {
         const response = await fetch(url, {
           method: 'GET',
           headers,
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal,AbortSignal.timeout(20000)]),
         });
 
         let body: unknown;

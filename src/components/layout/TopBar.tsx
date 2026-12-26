@@ -67,7 +67,7 @@ function OperationalClock() {
   );
 }
 
-export function TopBar({ health }: { health: HealthState }) {
+export function TopBar({ health, accessGate = false }: { health: HealthState; accessGate?: boolean }) {
   return (
     <header className="cc-topbar">
       <div className="cc-topbar__left">
@@ -85,12 +85,14 @@ export function TopBar({ health }: { health: HealthState }) {
       </div>
 
       <div className="cc-topbar__right">
-        <OperationalClock />
-        <ApiStatusChip health={health} />
+        {!accessGate && <>
+          <OperationalClock />
+          <ApiStatusChip health={health} />
+        </>}
         <ThemeSelector />
 
         <div className="cc-auth" role="group" aria-label="Account">
-          <Show when="signed-out">
+          {!accessGate && <Show when="signed-out">
             <SignInButton>
               <button type="button" className="cc-btn cc-btn--primary">
                 Sign in
@@ -101,10 +103,10 @@ export function TopBar({ health }: { health: HealthState }) {
                 Sign up
               </button>
             </SignUpButton>
-          </Show>
+          </Show>}
 
           <Show when="signed-in">
-            <span className="cc-auth__note">Signed in · role not verified</span>
+            <span className="cc-auth__note">Signed in</span>
             <UserButton />
           </Show>
         </div>

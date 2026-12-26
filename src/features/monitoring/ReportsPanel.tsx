@@ -1,3 +1,4 @@
+import { Review } from '../../FieldDesk';
 import type { Beach } from '../../../shared/geo/beaches';
 import { formatDateTime } from '../../tourist/format';
 import { useResource } from '../../tourist/useResource';
@@ -17,10 +18,22 @@ interface ReportRow {
  * That route returns data only to accounts holding the authority role: the server decides, and this
  * panel only shows what it is given. Reports have no map position, so none are drawn on the map.
  */
-export function ReportsPanel({ beach }: { beach: Beach }) {
-  const { state, reload } = useResource<{ reports: ReportRow[] }>('/api/reports', true);
+export function ReportsPanel({ beach, allowed }: { beach: Beach; allowed: boolean }) {
+  if (!allowed) return (
+    <section className="cc-panel" aria-label="Recent reports">
+      <div className="cc-empty" role="status">
+        <p className="cc-empty__title">Outside your assigned region</p>
+        <p className="cc-empty__text">Private reports for this beach are not available to your account.</p>
+      </div>
+    </section>
+  );
+  return <AssignedReports key={beach.id} beach={beach} />;
+}
 
-  const rows = state.kind === 'ok' ? state.data.reports.filter((report) => report.beachId === beach.id).slice(0, 8) : [];
+function AssignedReports({ beach }: { beach: Beach }) {
+  const { state, reload } = useResource<{ reports: ReportRow[] }>(`/api/reports?beachId=${encodeURIComponent(beach.id)}`, true);
+
+  const rows = state.kind === 'ok' ? state.data.reports.filter((report) => report.beachId === beach.id) : [];
   const forbidden = state.kind === 'error' && state.body?.error === 'Forbidden';
 
   return (
@@ -32,16 +45,16 @@ export function ReportsPanel({ beach }: { beach: Beach }) {
           </h2>
           <span className="cc-panel__meta">{beach.name}</span>
         </div>
-        <span className="cc-badge cc-badge--authority-entered">Unverified visitor reports</span>
+        <span className="cc-badge cc-badge--authority-entered">Visitor submissions</span>
       </header>
 
       {state.kind === 'loading' && <p className="cc-panel__note">Loading…</p>}
 
       {forbidden && (
         <div className="cc-empty" role="status">
-          <p className="cc-empty__title">Authority role required</p>
+          <p className="cc-empty__title">Access denied</p>
           <p className="cc-empty__text">
-            Reports are returned only to accounts with the authority role. This is enforced by the server, not by this page.
+            Your role or regional assignment does not permit access. This is enforced by the server.
           </p>
         </div>
       )}
@@ -69,12 +82,13 @@ export function ReportsPanel({ beach }: { beach: Beach }) {
             <li key={report.id} className="cc-row">
               <span className="cc-row__main">
                 <span className="cc-row__title">
-                  {report.category} · {report.status}
+                  {report.category} <span className="op-tag" data-stage={report.status}>{report.status.replaceAll('-',' ')}</span>
                   {report.verified ? ' · verified' : ' · unverified'}
                 </span>
                 <span className="cc-row__text">{report.description}</span>
                 <span className="cc-mono">{formatDateTime(report.createdAt)}</span>
               </span>
+              <Review kind="report" id={report.id} status={report.status} reload={reload}/>
             </li>
           ))}
         </ul>

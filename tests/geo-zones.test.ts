@@ -106,8 +106,8 @@ describe('zone display level: unknown is never safer than recorded', () => {
     expect(displayLevel(zone({ classification: 'low', source: 'live-model', reason: 'Complete low sea state' })).level).toBe('gray');
   });
 
-  it('uses four distinct colours for the four levels', () => {
-    expect(new Set(Object.values(ZONE_LEVEL_COLOR)).size).toBe(4);
+  it('uses five distinct colours for the five levels', () => {
+    expect(new Set(Object.values(ZONE_LEVEL_COLOR)).size).toBe(5);
   });
 });
 

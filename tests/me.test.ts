@@ -2,13 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
-const { authenticateClerkRequest, getUserRole } = vi.hoisted(() => ({
+const { authenticateClerkRequest, getUserAccess } = vi.hoisted(() => ({
   authenticateClerkRequest: vi.fn(),
-  getUserRole: vi.fn(),
+  getUserAccess: vi.fn(),
 }));
 
 vi.mock('../server/auth/roles', () => ({
-  getUserRole,
+  getUserAccess,
 }));
 vi.mock('../server/auth/clerk', () => ({
   authenticateClerkRequest,
@@ -47,7 +47,7 @@ function call(method: string) {
 describe('GET /api/me', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getUserRole.mockResolvedValue('tourist');
+    getUserAccess.mockResolvedValue({ role: 'tourist', authorityScope: null });
   });
 
   it('rejects unauthenticated requests', async () => {
@@ -76,6 +76,7 @@ describe('GET /api/me', () => {
     expect(res.body).toEqual({
       userId: 'user_test_123',
       role: 'tourist',
+      authorityScope: null,
     });
     expect(res.headers['Cache-Control']).toBe('no-store');
   });

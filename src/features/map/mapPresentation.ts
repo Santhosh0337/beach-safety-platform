@@ -18,7 +18,7 @@ export function liveEvidenceForBeach(beachId: string, resource: MapRiskResource)
   const authorityEntered = assessment.provenance === 'authority-entered' && assessment.assessmentStatus === 'override' && assessment.level === 'red';
   const unavailable = resource.kind !== 'ok' || assessment.assessmentStatus === 'insufficient-evidence' ||
     assessment.provenance === 'unavailable';
-  const level = authorityEntered ? 'red' : unavailable ? 'gray' : assessment.level === 'yellow' ? 'orange' : assessment.level;
+  const level = authorityEntered ? 'red' : unavailable ? 'gray' : assessment.level;
   const modelTime = resource.kind === 'ok' ? resource.data.evidence?.modelTime : null;
   return {
     level,

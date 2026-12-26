@@ -20,7 +20,8 @@ async function loadConfirmedHazardLookup(): Promise<
   (beachId: string) => Promise<boolean>
 > {
   const records = await import('../server/tourist/records.js');
-  return records.hasConfirmedCriticalHazard;
+  const { restrictions } = await import('../server/coast.js');
+  return async id => await restrictions(id) || await records.hasConfirmedCriticalHazard(id);
 }
 
 const marineService = createMarineService({
@@ -47,7 +48,7 @@ const marineService = createMarineService({
   },
   now: () => Date.now(),
   log: (message, error) => {
-    console.error(message, error instanceof Error ? error.message : error);
+    console.error(message, error instanceof Error ? error.name : 'unknown');
   },
 });
 
@@ -129,6 +130,12 @@ export function createRiskHandler(service: RiskHandlerDependencies) {
         criticalHazardConfirmed,
       });
 
+      if (!service.hasConfirmedCriticalHazard) {
+        try {
+          const { remember } = await import('../server/coast.js');
+          await remember(assessment, result.body.data.modelTime);
+        } catch { console.warn('Risk history write unavailable'); }
+      }
       res.status(200).json({
         assessment,
         evidence: {
@@ -145,7 +152,7 @@ export function createRiskHandler(service: RiskHandlerDependencies) {
     } catch (error) {
       console.error(
         'GET /api/risk failed:',
-        error instanceof Error ? error.message : error,
+        error instanceof Error ? error.name : 'unknown',
       );
       res.status(500).json({
         error: 'risk_assessment_failed',

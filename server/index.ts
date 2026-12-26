@@ -13,6 +13,10 @@ import marineHandler from '../api/marine';
 import riskHandler from '../api/risk';
 import adminRolesHandler from '../api/admin/roles';
 import reportsHandler from '../api/reports';
+import fieldHandler from '../api/field';
+import assistHandler from '../api/assist';
+import coastHandler from '../api/coast';
+import hazardsHandler from '../api/hazards';
 
 const app = express();
 
@@ -38,7 +42,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       'Access-Control-Allow-Headers',
       'Content-Type, Authorization',
     );
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
   }
 
   if (req.method === 'OPTIONS') {
@@ -64,11 +68,16 @@ function adaptVercelHandler(
 }
 
 app.all('/api/health', adaptVercelHandler(healthHandler));
+app.all('/api/field', adaptVercelHandler(fieldHandler));
+app.all('/api/assist', adaptVercelHandler(assistHandler));
+app.all('/api/coast', adaptVercelHandler(coastHandler));
 app.all('/api/me', adaptVercelHandler(meHandler));
 app.all('/api/marine', adaptVercelHandler(marineHandler));
 app.all('/api/risk', adaptVercelHandler(riskHandler));
 app.all('/api/admin/roles', adaptVercelHandler(adminRolesHandler));
 app.all('/api/reports', adaptVercelHandler(reportsHandler));
+app.all('/api/hazards', adaptVercelHandler(hazardsHandler));
+app.all('/api/registries', adaptVercelHandler(hazardsHandler));
 
 app.get('/', (_req: Request, res: Response) => {
   res.status(200).json({
@@ -84,7 +93,7 @@ app.use(
     res: Response,
     next: NextFunction,
   ) => {
-    console.error('Unhandled API error:', error);
+    console.error('Unhandled API error:', error instanceof Error ? error.name : 'unknown');
 
     if (res.headersSent) {
       next(error);

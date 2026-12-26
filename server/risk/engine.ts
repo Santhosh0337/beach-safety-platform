@@ -16,7 +16,7 @@
  *  3. Base band from significant wave height: >= 2.5 m red, >= 1.2 m orange, otherwise "low".
  *  4. Modifiers can only RAISE the band one step (never lower it): energetic long-period swell
  *     (swell height >= 1.0 m and swell period >= 10 s) and wind-wave chop (wind-wave >= 1.2 m).
- *  5. "Low" becomes GREEN only when the forecast is complete: valid wave height, wave period, wave
+ *  5. Complete low band is yellow from 1.0 m and green below that. Required fields: valid wave height, wave period, wave
  *     direction and at least one of swell or wind-wave height, all fresh, with no modifier fired.
  *     A low wave height with missing fields is GRAY, never green.
  *  6. Sea surface temperature and wave direction are reported as context only. They do not change
@@ -24,11 +24,11 @@
  * GREEN therefore means "lower assessed sea-state risk in the model", not "safe".
  */
 
-export type PrototypeRiskLevel = 'red' | 'orange' | 'green' | 'gray';
+export type PrototypeRiskLevel = 'red' | 'orange' | 'yellow' | 'green' | 'gray';
 
 export type EvidenceStatus = 'available' | 'stale' | 'unavailable';
 
-export const METHODOLOGY_VERSION = 'sea-state-indicator-v2';
+export const METHODOLOGY_VERSION = 'sea-state-indicator-v3';
 
 export interface RiskInput {
   beachId: string;
@@ -60,6 +60,7 @@ const DISCLAIMER =
   'Prototype only. Not an official beach-safety assessment. ' +
   'Modelled wave forecasts cannot detect rip currents or establish that a beach is safe.';
 
+export const MODEL_BANDS = { caution: 1, elevated: 1.2, severe: 2.5 } as const;
 const MAX_MODEL_AGE_SECONDS = 3 * 60 * 60;
 
 function isValidNumber(value: number | null | undefined): value is number {
@@ -98,7 +99,7 @@ export function assessBeachRisk(input: RiskInput): RiskAssessment {
   // 1. Confirmed critical conditions take precedence over any forecast.
   if (input.officialClosureConfirmed) return override(input.beachId, 'An official beach closure has been confirmed.');
   if (input.criticalHazardConfirmed) {
-    return override(input.beachId, 'A critical hazard has been confirmed by an authorized source.');
+    return override(input.beachId, 'An authority-entered closure or critical hazard applies. Check current local notices.');
   }
 
   // 2. Never convert missing, stale or invalid evidence into a green status.
@@ -119,10 +120,10 @@ export function assessBeachRisk(input: RiskInput): RiskAssessment {
 
   // 3. Base band. Illustrative thresholds, not validated safety standards.
   let band: Band = 0;
-  if (height >= 2.5) {
+  if (height >= MODEL_BANDS.severe) {
     band = 2;
     reasons.push('Illustrative rule: significant wave height is at least 2.5 m.');
-  } else if (height >= 1.2) {
+  } else if (height >= MODEL_BANDS.elevated) {
     band = 1;
     reasons.push('Illustrative rule: significant wave height is at least 1.2 m.');
   } else {
@@ -154,11 +155,16 @@ export function assessBeachRisk(input: RiskInput): RiskAssessment {
     reasons.push(`Sea surface temperature ${input.seaSurfaceTemperatureC.toFixed(1)} °C (context, does not change the level).`);
   }
 
-  if (band === 2) return provisional(input.beachId, 'red', 90, reasons);
-  if (band === 1) return provisional(input.beachId, 'orange', 60, reasons);
+  if (band === 2) return provisional(input.beachId, 'red', null, reasons);
+  if (band === 1) return provisional(input.beachId, 'orange', 75, reasons);
 
   // 5. Low becomes green only when the forecast is complete.
   const missing: string[] = [];
+  if ((isValidNumber(input.wavePeriodSeconds) && input.wavePeriodSeconds<=0) ||
+    (isValidNumber(input.waveDirectionDegrees) && (input.waveDirectionDegrees<0 || input.waveDirectionDegrees>360)) ||
+    [input.windWaveHeightM,input.swellWaveHeightM].some(x=>isValidNumber(x)&&x<0)) {
+    return insufficient(input.beachId,['Inconsistent model measurements.']);
+  }
   if (!isValidNumber(input.wavePeriodSeconds)) missing.push('wave period');
   if (!isValidNumber(input.waveDirectionDegrees)) missing.push('wave direction');
   if (!isValidNumber(input.swellWaveHeightM) && !isValidNumber(input.windWaveHeightM)) {
@@ -171,11 +177,15 @@ export function assessBeachRisk(input: RiskInput): RiskAssessment {
     ]);
   }
 
+  if (height >= MODEL_BANDS.caution) {
+    reasons.push('Provisional caution band from 1.0 m to below 1.2 m.');
+    return provisional(input.beachId,'yellow',45,reasons);
+  }
   reasons.push('Lower assessed sea-state risk in the model. This is not a statement that the beach is safe.');
   return provisional(input.beachId, 'green', 20, reasons);
 }
 
-function provisional(beachId: string, level: PrototypeRiskLevel, score: number, reasons: string[]): RiskAssessment {
+function provisional(beachId: string, level: PrototypeRiskLevel, score: number | null, reasons: string[]): RiskAssessment {
   return {
     beachId,
     level,

@@ -1,3 +1,4 @@
+import { ExerciseInbox } from '../FieldDesk';
 import { useState } from 'react';
 import { getBeach } from '../../shared/geo/beaches';
 import { getRegion } from '../../shared/geo/states';
@@ -62,6 +63,7 @@ export function TouristPage() {
           </div>
         </section>
 
+        {!showSimulated && <ExerciseInbox choose={chooseBeach} />}
         {beach ? (
           <BeachView key={beach.id} beach={beach} showSimulated={showSimulated} onToggleSimulated={setShowSimulated} />
         ) : (

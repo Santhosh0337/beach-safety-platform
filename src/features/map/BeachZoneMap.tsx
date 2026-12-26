@@ -86,7 +86,7 @@ export function BeachZoneMap({
             {!includeSimulated && live && (
               <>
                 <br />
-                Beach-wide assessment (no mapped zone): {live.level === 'red' ? 'High risk' : live.level === 'orange' ? 'Caution' : live.level === 'green' && !live.authorityEntered && live.reasons.some(reason => reason.trim()) && live.modelTime && Number.isFinite(Date.parse(live.modelTime)) ? 'Lower assessed risk' : 'Unassessed'}.{' '}
+                Beach-wide assessment (no mapped zone): {live.level === 'red' ? 'High risk' : live.level === 'orange' ? 'Elevated' : live.level === 'yellow' ? 'Caution' : live.level === 'green' && !live.authorityEntered && live.reasons.some(reason => reason.trim()) && live.modelTime && Number.isFinite(Date.parse(live.modelTime)) ? 'Lower assessed risk' : 'Unassessed'}.{' '}
                 Source: {live.authorityEntered ? 'confirmed record' : risk.kind === 'error' ? 'forecast unavailable' : 'modelled marine forecast'}. {live.reasons.join(' ')}
                 {live.modelTime ? ` Forecast valid at ${live.modelTime}.` : ''} This is not a zone-level safety assessment.
               </>

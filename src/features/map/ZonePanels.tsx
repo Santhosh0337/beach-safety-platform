@@ -12,7 +12,7 @@ import {
 import type { MarineResponse } from '../../tourist/types';
 import { useResource } from '../../tourist/useResource';
 
-const LEVELS: readonly ZoneLevel[] = ['green', 'orange', 'red', 'gray'];
+const LEVELS: readonly ZoneLevel[] = ['green', 'yellow', 'orange', 'red', 'gray'];
 
 const CLASSIFICATION_LABEL: Record<BeachZone['classification'], string> = {
   low: 'Lower risk',

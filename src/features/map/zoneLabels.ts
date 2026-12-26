@@ -4,7 +4,8 @@ import { displayLevel, type BeachZone, type ZoneLevel } from '../../../shared/ge
 /** Short wording drawn on the map. Meaning never rests on colour alone. */
 export const ZONE_STATUS_SHORT: Record<ZoneLevel, string> = {
   green: 'Lower assessed risk',
-  orange: 'Caution',
+  yellow: 'Caution',
+  orange: 'Elevated',
   red: 'High risk',
   gray: 'Unassessed',
 };

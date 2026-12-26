@@ -6,7 +6,7 @@ import { VisitorIcon } from './visitorIcons';
 
 const LABELS: Record<RiskLevel, string> = {
   red: 'Critical',
-  orange: 'Caution',
+  orange: 'Elevated',
   yellow: 'Moderate',
   green: 'Lower assessed risk (provisional)',
   gray: 'Not assessed',
@@ -47,7 +47,7 @@ export function RiskCard({
             <span className="vs-card__meta">{beachName}</span>
           </div>
         </div>
-        <span className="vs-badge">Model forecast</span>
+        <span className="vs-badge">{assessment?.assessmentStatus==='override'?'Authority record':'Model forecast'}</span>
       </header>
 
       <div className="vs-riskcard__body">

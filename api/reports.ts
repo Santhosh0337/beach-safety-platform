@@ -2,7 +2,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ObjectId } from 'mongodb';
 import { authenticateClerkRequest } from '../server/auth/clerk.js';
-import { getUserRole } from '../server/auth/roles.js';
+import { getUserAccess } from '../server/auth/roles.js';
+import { authorizedBeachIds } from '../shared/access.js';
 import { isRegisteredBeachId } from '../shared/geo/beaches.js';
 import {
   REPORT_CATEGORIES,
@@ -95,14 +96,24 @@ export default async function handler(
     }
 
     if (req.method === 'GET') {
-      const role = await getUserRole(auth.userId);
+      const beachIds = authorizedBeachIds(await getUserAccess(auth.userId));
 
-      if (role !== 'authority') {
+      if (beachIds.length === 0) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
 
-      const reports = await listHazardReports();
+      const requestedBeach = new URL(req.url ?? '/', 'http://localhost').searchParams.get('beachId');
+      if (requestedBeach !== null && !isRegisteredBeachId(requestedBeach)) {
+        res.status(400).json({ error: 'Invalid beachId' });
+        return;
+      }
+      if (requestedBeach !== null && !beachIds.includes(requestedBeach)) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      const reports = await listHazardReports(requestedBeach === null ? beachIds : [requestedBeach]);
 
       res.status(200).json({
         reports: reports.map(serializeReport),
@@ -111,9 +122,9 @@ export default async function handler(
     }
 
     if (req.method === 'PATCH') {
-      const role = await getUserRole(auth.userId);
+      const beachIds = authorizedBeachIds(await getUserAccess(auth.userId));
 
-      if (role !== 'authority') {
+      if (beachIds.length === 0) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
@@ -152,6 +163,7 @@ export default async function handler(
         id: new ObjectId(id),
         status: status as ReportStatus,
         changedBy: auth.userId,
+        allowedBeachIds: beachIds,
       });
 
       if (!result.success) {
@@ -239,7 +251,7 @@ export default async function handler(
   } catch (error) {
     console.error(
       `${req.method} /api/reports failed:`,
-      error instanceof Error ? error.message : error,
+      error instanceof Error ? error.name : 'Unknown error',
     );
 
     res.status(500).json({

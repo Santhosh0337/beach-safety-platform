@@ -4,7 +4,8 @@ import { BeachOverview } from './BeachOverview';
 import { ConditionTiles } from './ConditionTiles';
 import { ReportEntry } from './ReportEntry';
 import { RiskCard } from './RiskCard';
-import { VerifiedInfoPanels } from './VerifiedInfoPanels';
+import { FieldDesk } from '../FieldDesk';
+import { CoastPanel } from '../CoastPanel';
 import { VisitorIcon } from './visitorIcons';
 
 /**
@@ -82,9 +83,9 @@ export function BeachView({
           <h2 id="vs-info-title" className="vs-h2">
             Hazards, advisories and facilities
           </h2>
-          <p className="vs-hint">Only records with a named source and verification date would appear here.</p>
+          <p className="vs-hint">Check the source and expiry of each entry.</p>
         </div>
-        <VerifiedInfoPanels beachName={beach.name} />
+        <CoastPanel beachId={beach.id} />
       </section>
 
       <section id="help" className="vs-section" aria-labelledby="vs-help-title">
@@ -111,10 +112,11 @@ export function BeachView({
           </div>
           <div className="vs-panel">
             <div className="vs-panel__inner">
-              <ReportEntry beachId={beach.id} beachName={beach.name} />
+              {showSimulated ? <p>Turn demonstration mode off to submit a report.</p> : <ReportEntry beachId={beach.id} beachName={beach.name} />}
             </div>
           </div>
         </div>
+        <div id="exercises">{showSimulated ? <p>Turn demonstration mode off to open private exercises.</p> : <FieldDesk beachId={beach.id} />}</div>
       </section>
     </>
   );

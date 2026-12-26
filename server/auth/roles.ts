@@ -1,46 +1,39 @@
-
 import { getDb } from '../db/mongodb.js';
-
-export const USER_ROLES = [
-  'tourist',
-  'fisherman',
-  'lifeguard',
-  'authority',
-] as const;
-
-export type UserRole = (typeof USER_ROLES)[number];
+import { resolveUserAccess, type UserAccess, type UserRole } from '../../shared/access.js';
+export { USER_ROLES, type UserRole } from '../../shared/access.js';
 
 type UserRoleDocument = {
   clerkUserId: string;
   role: UserRole;
+  displayName?: string;
+  authorityScope?: unknown;
   updatedAt: Date;
+  updatedBy?: string;
+  changes?: { actor: string; at: Date; role: UserRole; scope: unknown }[];
 };
 
-const COLLECTION = 'user_roles';
+let uniqueIndex: Promise<string> | undefined;
 
-export async function getUserRole(
-  clerkUserId: string,
-): Promise<UserRole> {
+export async function getRoleCollection() {
   const db = await getDb();
-  const collection = db.collection<UserRoleDocument>(COLLECTION);
+  const collection = db.collection<UserRoleDocument>('user_roles');
+  // Refuse to use ambiguous role rows. Never silently choose one of duplicate assignments.
+  uniqueIndex ??= collection.createIndex({ clerkUserId: 1 }, { unique: true }).catch((error) => {
+    uniqueIndex = undefined;
+    throw error;
+  });
+  await uniqueIndex;
+  return collection;
+}
 
-  const existing = await collection.findOne({ clerkUserId });
-
-  if (existing && USER_ROLES.includes(existing.role)) {
-    return existing.role;
-  }
-
-  await collection.updateOne(
+export async function getUserAccess(clerkUserId: string): Promise<UserAccess> {
+  const collection = await getRoleCollection();
+  // A single atomic upsert/read avoids accidentally returning a stale default role.
+  const record = await collection.findOneAndUpdate(
     { clerkUserId },
-    {
-      $setOnInsert: {
-        clerkUserId,
-        role: 'tourist',
-        updatedAt: new Date(),
-      },
-    },
-    { upsert: true },
+    { $setOnInsert: { clerkUserId, role: 'tourist', updatedAt: new Date() } },
+    { upsert: true, returnDocument: 'after' },
   );
-
-  return 'tourist';
+  if (!record) throw new Error('User role could not be read');
+  return resolveUserAccess(record.role, record.authorityScope);
 }

@@ -1324,3 +1324,147 @@ html:has(.cc-shell) {
     padding-inline: 12px;
   }
 }
+
+
+/* Authority gateway and compact verified assignment (Phase 11A). */
+.cc-body--access {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+}
+.cc-content--access {
+  display: grid;
+  place-items: center;
+  padding: clamp(24px, 5vw, 72px) 16px;
+  background: radial-gradient(ellipse at 50% 35%, var(--ds-tint-ocean), var(--ds-bg) 68%);
+}
+.cc-access-card {
+  width: min(100%, 460px);
+  padding: clamp(24px, 5vw, 40px);
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow);
+  text-align: center;
+}
+.cc-access-mark {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 20px;
+  display: grid;
+  place-items: center;
+  color: var(--ds-primary);
+  background: var(--ds-tint-ocean);
+  border-radius: 16px;
+}
+.cc-access-mark .icon {
+  width: 30px;
+  height: 30px;
+}
+.cc-access-card h1 {
+  font-size: clamp(22px, 4vw, 28px);
+  line-height: 1.2;
+  margin: 0 0 12px;
+}
+.cc-access-card p {
+  color: var(--ds-muted);
+  line-height: 1.65;
+  margin: 0;
+}
+.cc-access-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.cc-access-actions .ds-btn {
+  min-width: 140px;
+}
+.cc-access-strip {
+  max-width: 1760px;
+  margin: 0 auto 12px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface);
+}
+.cc-access-strip__info {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.cc-access-strip__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cc-access-strip__scope .ds-badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cc-access-strip p {
+  color: var(--ds-muted);
+  font-size: 13px;
+  margin: 5px 0 0;
+}
+.cc-access-strip__refresh {
+  flex: 0 0 auto;
+}
+@media (max-width: 480px) {
+  .cc-access-actions {
+    flex-direction: column;
+  }
+  .cc-access-actions .ds-btn {
+    width: 100%;
+  }
+}
+
+
+/* Hazard registry: private record management is intentionally separate from map zones. */
+.cc-hazard-body { padding: 16px; display: grid; gap: 14px; min-width: 0; }
+.cc-hazard-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cc-hazard-form, .cc-hazard-record { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-sm); background: var(--ds-surface); min-width: 0; }
+.cc-hazard-form label { display: grid; gap: 5px; font-weight: 600; min-width: 0; }
+.cc-hazard-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.cc-hazard-wide { grid-column: 1 / -1; }
+.cc-hazard-list { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
+.cc-hazard-record { overflow-wrap: anywhere; }
+.cc-hazard-record__head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.cc-hazard-record h3, .cc-hazard-form h3 { font-size: 16px; margin: 0; }
+.cc-hazard-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cc-hazard-meta dt { color: var(--ds-muted); font-size: 12px; }
+.cc-hazard-meta dd { margin: 2px 0 0; }
+.cc-hazard-record summary { cursor: pointer; color: var(--ds-link); }
+.cc-hazard-record details ul { padding-left: 20px; }
+.cc-hazard-error { color: var(--ds-danger); }
+.cc-hazard-notice { color: var(--ds-text); }
+.cc-hazard-registry .ds-btn:disabled { cursor: not-allowed; opacity: .55; }
+/* Keep the existing illustration, adding contrast behind the title on both themes. */
+.cc-banner .ds-banner__body { background: linear-gradient(90deg, rgba(6, 25, 40, .88), rgba(6, 25, 40, .76) 85%, transparent); }
+@media (max-width: 1100px) { .cc-banner .ds-banner__body { background: rgba(6, 25, 40, .78); } }
+@media (max-width: 620px) { .cc-hazard-fields, .cc-hazard-meta { grid-template-columns: minmax(0, 1fr); } }
+
+.cc-page [id^="desk-"], #region-heading { scroll-margin-top: 9rem; }
+.cc-summary { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.cc-summary :is(th,td) { text-align:left; white-space:nowrap; padding:.8rem; border-bottom:1px solid var(--ds-border); }
+.cc-summary tbody th { text-transform:capitalize; }
+.cc-rail__item:focus-visible { outline:2px solid currentColor; }
+.cc-hazard-actions .ds-input { flex:1 1 15rem; min-width:0; }
+
+.alai-field { display:grid; gap: .8rem; min-width:0; overflow-wrap:anywhere; }
+.alai-field form { display:flex; gap:.7rem; align-items:end; flex-wrap:wrap; }
+.alai-field label { display:grid; gap:.3rem; min-width:0; flex:1 1 12rem; }
+.alai-field :is(input,select) { max-width:100%; min-width:0; }
+.alai-field .ds-btn { justify-self:start; }
+.alai-field summary { cursor:pointer; font-weight:650; }
+.alai-field details[open] summary { margin-bottom:.8rem; }
+.alai-field a { color:inherit; text-decoration:underline; }
+.alai-field article { display:grid;gap:.6rem; }
+.alai-field article form { justify-self:start; }
+.cc-row:has(.alai-field) { flex-wrap:wrap; }
+#exercises { margin-block:1.25rem; scroll-margin-top:8rem; }

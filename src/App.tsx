@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import './styles/dashboard.css';
 import './styles/shared.css';
-import { AppShell } from './components/layout/AppShell';
-import { MonitoringPage } from './features/monitoring/MonitoringPage';
+import { AuthorityGate } from './features/monitoring/AuthorityGate';
 import { useApiHealth } from './hooks/useApiHealth';
 import { LandingPage } from './landing';
 import { TouristPage } from './tourist/TouristPage';
@@ -118,9 +117,5 @@ export default function App() {
     );
   }
 
-  return (
-    <AppShell health={health}>
-      <MonitoringPage health={health} />
-    </AppShell>
-  );
+  return <AuthorityGate health={health} />;
 }

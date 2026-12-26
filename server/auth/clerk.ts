@@ -30,6 +30,8 @@ export async function authenticateClerkRequest(req: VercelRequest) {
   const headers = new Headers();
 
   for (const [name, value] of Object.entries(req.headers)) {
+    // Protected API clients send a Clerk bearer token, not ambient cookies.
+    if (name.toLowerCase() === 'cookie') continue;
     if (typeof value === 'string') {
       headers.set(name, value);
     } else if (Array.isArray(value)) {
@@ -44,5 +46,10 @@ export async function authenticateClerkRequest(req: VercelRequest) {
 
   return clerkClient.authenticateRequest(request, {
     acceptsToken: 'session_token',
+    authorizedParties: [
+      'https://beach-safety-platform.vercel.app',
+      'http://localhost:5173',
+      ...(process.env.CORS_ALLOWED_ORIGINS ?? '').split(',').map((origin) => origin.trim()).filter(Boolean),
+    ],
   });
 }

@@ -18,6 +18,7 @@ export function TouristTopBar() {
           <a className="vs-link" href="/">
             Home
           </a>
+          <a className="vs-link" href="#exercises">Role exercises</a>
           <a className="vs-link" href="/dashboard">
             Authority dashboard
           </a>

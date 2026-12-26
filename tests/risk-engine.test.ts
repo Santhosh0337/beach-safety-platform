@@ -36,7 +36,7 @@ describe('assessBeachRisk', () => {
 
   it('handles values immediately below and at each threshold', () => {
     expect(assessBeachRisk({ ...base, waveHeightM: 1.1999 }).level)
-      .toBe('green');
+      .toBe('yellow');
     expect(assessBeachRisk({ ...base, waveHeightM: 1.2 }).level)
       .toBe('orange');
 
@@ -204,7 +204,7 @@ describe('assessBeachRisk', () => {
   });
 
   it('reports the methodology version', () => {
-    expect(assessBeachRisk(base).methodology).toBe('sea-state-indicator-v2');
+    expect(assessBeachRisk(base).methodology).toBe('sea-state-indicator-v3');
   });
 
   it('includes an explanatory reason and safety disclaimer', () => {

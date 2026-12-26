@@ -92,9 +92,7 @@ export function NoticeStrip() {
       <div className="cc-notice__cell">
         <span className="cc-tag">Access</span>
         <p>
-          <strong>Access notice.</strong> Authentication and authority-role authorization are not
-          enforced in this prototype. Anyone can view this page. Signing in does not make you an
-          authorized official, and no role is checked.
+          <strong>Access notice.</strong> Access requires a server-assigned authority role and regional scope. This prototype assignment does not certify the user as a government official.
         </p>
       </div>
     </section>
@@ -384,14 +382,14 @@ export function ZonesPanel({ beach, showSimulated }: { beach: Beach; showSimulat
   return (
     <Panel
       id="zones-heading"
-      title="Hazard registry"
+      title="Safety zone records"
       aside={<DataBadge provenance={zones.length === 0 ? 'unavailable' : anySimulated ? 'simulated' : 'authority-entered'} />}
     >
       {zones.length === 0 ? (
         <div className="cc-empty">
           <p className="cc-empty__title">Not assessed</p>
           <p className="cc-empty__text">
-            {NO_ZONE_DATA_MESSAGE} No zone at {beach.name} has been assessed, so an empty registry is not evidence that the
+            {NO_ZONE_DATA_MESSAGE} No zone at {beach.name} has been assessed, so an empty zone list is not evidence that the
             beach is safe.
           </p>
         </div>
@@ -466,8 +464,7 @@ export function RiskLegend() {
         ))}
       </ul>
       <p className="cc-panel__note">
-        Provisional prototype categories, not validated safety standards. The risk engine is not built,
-        so no zone has been assessed. Unknown is never the same as safe.
+        Provisional prototype categories, not validated safety standards. The modelled sea-state indicator is beach-wide; verified local zones are not yet available. Unknown is never the same as safe.
       </p>
     </Panel>
   );
@@ -535,8 +532,7 @@ export function PageFooter({ health }: { health: HealthState }) {
     <footer className="cc-foot">
       <p>
         <strong>What the API status means:</strong> it only confirms that the health endpoint answered.
-        It does not verify the database connection or sign-in-protected endpoints. Greyed navigation
-        items (Incidents, Advisories, Analytics, Settings) are planned and not available.
+        It does not verify the database connection or sign-in-protected endpoints. Private records are separate from public forecasts.
       </p>
       <details className="cc-foot__details">
         <summary>API response details</summary>

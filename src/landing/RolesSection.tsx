@@ -115,7 +115,7 @@ export function RolesSection() {
               <p className="bs-body-sm-text bs-note">{role.note}</p>
             ) : null}
             <div className="bs-rolepanel__foot">
-              <StatusChip status={role.status} />
+              <a className="ds-btn" href={role.id==='authority'?'/dashboard':role.id==='tourist'?'/tourist':'/tourist#exercises'}>{role.id==='authority'?'Authority dashboard':role.id==='tourist'?'Visitor safety':'Open role exercises'}</a>
             </div>
           </div>
         </div>

@@ -1,4 +1,6 @@
-# Beach Safety Intelligence Platform
+# Alai · Beach Safety Intelligence Platform
+
+See [master roadmap audit and test instructions](docs/phase-11-master.md) before launching this revision.
 
 An India-wide prototype web platform for beach safety information, for visitors, lifeguards, coastal
 authorities and administrators. One platform. Safer beaches across India.
@@ -13,8 +15,8 @@ authoritative safety information.
   design system (`src/styles/tokens.css`, `src/styles/shared.css`).
 - Visitors choose a state or Union Territory and a beach from a central directory. The two original
   Visakhapatnam stations keep their ids; Andhra Pradesh is one supported region among many.
-- The beach safety map shows zones only where verified or authority records exist. None exist yet, so
-  maps show none unless the clearly labelled demonstration mode is switched on.
+- The map can show a beach-wide model band. Individual sample sections are simulated.
+  No surveyed safety-zone inventory is bundled.
 - Authenticated requests from the frontend to the API, and the API's connection to MongoDB Atlas
   in production, have not yet been verified end to end.
 

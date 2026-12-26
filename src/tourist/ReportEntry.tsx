@@ -129,7 +129,7 @@ export function ReportEntry({ beachId, beachName }: { beachId: string; beachName
               className="vs-input"
               rows={4}
               value={description}
-              maxLength={1100}
+              maxLength={1000}
               onChange={(event) => setDescription(event.target.value)}
               aria-invalid={Boolean(fields.description)}
               disabled={busy}

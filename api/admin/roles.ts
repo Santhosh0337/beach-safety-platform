@@ -1,8 +1,8 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateClerkRequest } from '../../server/auth/clerk.js';
-import { getDb } from '../../server/db/mongodb.js';
-import { USER_ROLES, type UserRole } from '../../server/auth/roles.js';
+import { getRoleCollection } from '../../server/auth/roles.js';
+import { isUserRole, parseAuthorityScope } from '../../shared/access.js';
 function getAdminUserIds(): string[] {
   return (process.env.ADMIN_CLERK_USER_IDS ?? '')
     .split(',')
@@ -45,25 +45,33 @@ export default async function handler(
     const body = req.body as {
       clerkUserId?: unknown;
       role?: unknown;
+      authorityScope?: unknown;
     };
 
     if (
       typeof body?.clerkUserId !== 'string' ||
-      !body.clerkUserId.startsWith('user_') ||
-      typeof body.role !== 'string' ||
-      !USER_ROLES.includes(body.role as UserRole)
+      !/^user_[a-zA-Z0-9_-]+$/.test(body.clerkUserId) ||
+      !isUserRole(body.role)
     ) {
       res.status(400).json({ error: 'Invalid user ID or role' });
       return;
     }
 
-    const db = await getDb();
+    const authorityScope = parseAuthorityScope(body.authorityScope);
+    if (body.role === 'authority' ? authorityScope === null : body.authorityScope != null) {
+      res.status(400).json({ error: 'Authority requires an explicit national or regional scope; other roles cannot have a scope' });
+      return;
+    }
 
-    await db.collection('user_roles').updateOne(
+    const collection = await getRoleCollection();
+
+    await collection.updateOne(
       { clerkUserId: body.clerkUserId },
       {
+        $push: { changes: { $each: [{ actor:auth.userId, at:new Date(), role:body.role, scope:authorityScope }], $slice:-100 } },
         $set: {
           role: body.role,
+          authorityScope,
           updatedAt: new Date(),
           updatedBy: auth.userId,
         },
@@ -75,9 +83,10 @@ export default async function handler(
       success: true,
       clerkUserId: body.clerkUserId,
       role: body.role,
+      authorityScope,
     });
   } catch (error) {
-    console.error('Admin role assignment failed:', error);
+    console.error('Admin role assignment failed:', error instanceof Error ? error.name : 'Unknown error');
     res.status(500).json({ error: 'Unable to assign role' });
   }
 }

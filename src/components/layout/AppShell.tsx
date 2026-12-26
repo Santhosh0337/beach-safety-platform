@@ -7,56 +7,45 @@ import { TopBar } from './TopBar';
 type NavItem = {
   name: NavIconName;
   label: string;
-  active: boolean;
+
 };
 
-// Only Monitoring exists. The other sections are shown disabled so that nothing
-// looks functional when it is not.
 const NAV_ITEMS: readonly NavItem[] = [
-  { name: 'monitoring', label: 'Monitoring', active: true },
-  { name: 'incidents', label: 'Incidents', active: false },
-  { name: 'advisories', label: 'Advisories', active: false },
-  { name: 'analytics', label: 'Analytics', active: false },
-  { name: 'settings', label: 'Settings', active: false },
+  { name: 'monitoring', label: 'Monitoring' },
+  { name: 'incidents', label: 'Incidents' },
+  { name: 'advisories', label: 'Advisories' },
+  { name: 'analytics', label: 'Analytics' },
+  { name: 'settings', label: 'Settings' },
 ];
 
-export function AppShell({ health, children }: { health: HealthState; children: ReactNode }) {
+export function AppShell({ health, children, showRail = true }: { health: HealthState; children: ReactNode; showRail?: boolean }) {
   return (
     <div className="cc-shell">
       <a className="cc-skip" href="#main">
         Skip to main content
       </a>
 
-      <TopBar health={health} />
+      <TopBar health={health} accessGate={!showRail} />
 
-      <div className="cc-body">
-        <nav className="cc-rail" aria-label="Dashboard sections">
+      <div className={showRail ? "cc-body" : "cc-body cc-body--access"}>
+        {showRail && <nav className="cc-rail" aria-label="Dashboard sections">
           <ul className="cc-rail__list">
             {NAV_ITEMS.map((item) => (
               <li key={item.name}>
-                {item.active ? (
-                  <button type="button" className="cc-rail__item is-active" aria-current="page">
-                    <NavIcon name={item.name} />
-                    <span className="cc-rail__label">{item.label}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="cc-rail__item"
-                    disabled
-                    aria-label={`${item.label} (planned, not available)`}
-                    title={`${item.label}: planned, not available yet`}
-                  >
-                    <NavIcon name={item.name} />
-                    <span className="cc-rail__label">{item.label}</span>
-                  </button>
-                )}
+                <button type="button" className="cc-rail__item" onClick={() => {
+                  const target = document.getElementById('desk-'+item.name) ?? document.getElementById('region-heading');
+                  target?.focus({preventScroll:true});
+                  target?.scrollIntoView({block:'start'});
+                }}>
+                  <NavIcon name={item.name} />
+                  <span className="cc-rail__label">{item.label}</span>
+                </button>
               </li>
             ))}
           </ul>
-        </nav>
+        </nav>}
 
-        <main id="main" className="cc-content" tabIndex={-1}>
+        <main id="main" className={showRail ? "cc-content" : "cc-content cc-content--access"} tabIndex={-1}>
           {children}
         </main>
       </div>

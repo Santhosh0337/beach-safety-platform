@@ -37,7 +37,7 @@ const defaultService = createMarineService({
   now: () => Date.now(),
   log: (message, error) => {
     // Server logs only. Error details are never sent to the browser.
-    console.error(message, error instanceof Error ? error.message : error);
+    console.error(message, error instanceof Error ? error.name : 'unknown');
   },
 });
 
@@ -73,7 +73,7 @@ export function createMarineHandler(service: {
     } catch (error) {
       console.error(
         'GET /api/marine failed:',
-        error instanceof Error ? error.message : error,
+        error instanceof Error ? error.name : 'unknown',
       );
       res.status(500).json({
         error: 'marine_data_unavailable',

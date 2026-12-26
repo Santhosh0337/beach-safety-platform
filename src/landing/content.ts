@@ -18,25 +18,25 @@ export const FEATURES: ReadonlyArray<{
   {
     index: '01',
     title: 'Zone-level risk map',
-    body: 'A map of beach zones coloured by assessed risk, with the reasons, data sources and timestamps behind every rating. Zones appear only where verified records exist.',
+    body: 'A beach-wide modelled forecast indicator with reasons, sources and timestamps. Simulated example zones are labelled separately. Verified local safety zones are not yet available.',
     status: 'IN PROGRESS',
   },
   {
     index: '02',
     title: 'Advisories and hazards',
-    body: 'Official advisories and known hazards for each beach, always shown separately from calculated risk.',
-    status: 'PLANNED',
+    body: 'Manual, source-linked notices where available. Recorded closures and critical hazards take precedence.',
+    status: 'IN PROGRESS',
   },
   {
     index: '03',
     title: 'Reports and incidents',
-    body: 'Hazard reports from visitors, and incident status from first report to resolution, tracked in one place.',
-    status: 'PLANNED',
+    body: 'Signed-in visitors can submit hazard reports. Assigned authority accounts can view reports for their regions. Incident exercises are private simulations.',
+    status: 'IN PROGRESS',
   },
   {
     index: '04',
     title: 'Role-based access',
-    body: 'Tourists, fishermen, lifeguards and coastal authorities sign in and see what their role needs.',
+    body: 'Accounts start as tourists. An administrator assigns other roles and authority regions; fisherman and lifeguard accounts have separate exercise tools.',
     status: 'IN PROGRESS',
   },
 ];
@@ -62,10 +62,10 @@ export const ROLES: readonly RoleInfo[] = [
       'View beach zones with an explained risk rating',
       'Read official advisories and known hazards',
       'Report hazards and follow their status',
-      'Submit a missing-person report or an SOS request',
+      'Practise a missing-person or SOS scenario',
     ],
     note: 'In this prototype, SOS is not connected to any emergency service.',
-    status: 'PLANNED',
+    status: 'IN PROGRESS',
   },
   {
     id: 'fisherman',
@@ -74,13 +74,13 @@ export const ROLES: readonly RoleInfo[] = [
     summary:
       'Check zone suitability against safety, weather and restriction information before heading out.',
     items: [
-      'Review restricted and unsuitable areas',
+      'Review posted restrictions and unknown conditions',
       'Register a trip with departure and expected-return times',
       'Share location updates only with your consent',
       'Confirm a safe return; overdue trips are flagged for follow-up',
     ],
     note: 'Suitability refers to safety and restrictions, not to catch success.',
-    status: 'PLANNED',
+    status: 'IN PROGRESS',
   },
   {
     id: 'lifeguard',
@@ -89,25 +89,25 @@ export const ROLES: readonly RoleInfo[] = [
     summary: 'Receive assigned incidents with priority and location, and keep the record current.',
     items: [
       'Acknowledge assignments and update status: en route, on scene, resolved',
-      'Record observations that inform zone conditions',
+      'Record observations for assigned exercises',
       'Review relevant zone conditions for an incident',
       'Escalate to the coastal authority when needed',
     ],
-    status: 'PLANNED',
+    status: 'IN PROGRESS',
   },
   {
     id: 'authority',
     label: 'Authority',
     title: 'One view of the coastline.',
     summary:
-      'Oversee zones, advisories, reports and incidents, with every administrative action recorded.',
+      'Review reports, record incidents and follow assigned exercises.',
     items: [
       'Overview of zones, advisories, reports and incidents',
       'Create and manage advisories and restrictions',
       'Review and verify reports; assign lifeguards to incidents',
-      'Audit log of administrative actions',
+      'Track record histories and regional access',
     ],
-    status: 'PLANNED',
+    status: 'IN PROGRESS',
   },
 ];
 
@@ -163,7 +163,7 @@ export const RISK_STATES: readonly RiskState[] = [
 export const PRINCIPLES: ReadonlyArray<{ index: string; title: string; body: string }> = [
   {
     index: 'A',
-    title: 'Official warnings come first',
+    title: 'Recorded closures come first',
     body: 'Warnings from authorities are shown separately from calculated scores and are never overridden by them.',
   },
   {

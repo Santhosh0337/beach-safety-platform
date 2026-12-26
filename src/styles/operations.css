@@ -1,0 +1,60 @@
+#desk-incidents, #desk-advisories {
+  display:grid;
+  gap:1rem;
+  min-width:0;
+  grid-template-columns:minmax(0,1fr);
+}
+.cc-region__body > * + * { margin-block-start:.75rem }
+.op-head,.alai-field.review-tools,.op-actions,.roster {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.65rem;
+  min-width:0;
+}
+.op-head { justify-content:space-between }
+.op-head h2 { font-size:clamp(1.1rem,2vw,1.35rem) }
+.alai-field :is(h2,h3,p,blockquote) { margin:0 }
+.alai-field h3 { line-height:1.55 }
+.alai-field details,details.alai-field { display:block }
+details.alai-field[open] > * + *, .alai-field details[open] > * + * { margin-top:.75rem }
+.alai-field .ds-btn { min-height:44px; max-width:100%; white-space:normal; height:auto; padding:.62rem 1rem }
+.alai-field .ds-btn:disabled { opacity:.64 }
+.alai-field .ds-btn:focus-visible,.alai-field summary:focus-visible { outline:3px solid var(--ds-link); outline-offset:3px }
+.alai-field > form,.op-actions { padding-top:.8rem; border-top:1px solid var(--ds-border) }
+.op-actions form { min-width:0; flex:1 1 22rem }
+.op-actions form:has(>button:only-child) { flex:0 1 auto }
+.op-actions .assignment { flex-basis:100% }
+.roster { flex:1 1 25rem }
+.op-actions select { flex:1 1 12rem }
+.op-tag {
+  display:inline-block; vertical-align:middle; font-size:.82rem; line-height:1.5;
+  font-weight:650; padding:.15rem .65rem; border-radius:2rem;
+  margin-inline:.25rem; color:var(--ds-link); background:color-mix(in srgb,var(--ds-link) 12%,transparent);
+  text-transform:capitalize;
+}
+.op-tag.urgent { color:#fff; background:#aa3228 }
+.op-tag:is([data-stage=returned],[data-stage=resolved],[data-stage=verified]) { color:white; background:#116452 }
+.alai-field [role=alert],.alai-field article[data-late=true] {
+  border-inline-start:4px solid var(--ds-danger); padding:.85rem;
+  background:color-mix(in srgb,var(--ds-danger) 10%,var(--ds-surface));
+}
+.cc-row:has(.review-tools) { display:grid; grid-template-columns:minmax(0,1fr); gap:.8rem }
+.review-tools .ds-btn:last-of-type { color:var(--ds-link); border-color:currentColor }
+.review-tools > div { flex-basis:100%; min-width:0 }
+.ai-result { border-radius:.75rem; padding:1rem; border:1px solid var(--ds-border);
+  background:color-mix(in srgb,var(--ds-link) 7%,var(--ds-surface)) }
+.ai-result blockquote { margin-block:.8rem; padding-inline-start:.9rem; border-inline-start:3px solid var(--ds-link); line-height:1.6 }
+.ai-result small { color:var(--ds-muted) }
+.working::before { content:''; display:inline-block; width:.9em; height:.9em;
+  border:2px solid currentColor; border-right-color:transparent; border-radius:50%; margin-right:.55em }
+@media(prefers-reduced-motion:no-preference) {
+  .working::before { animation:op-spin .9s linear infinite }
+}
+@keyframes op-spin { to {transform:rotate(360deg)} }
+@media(max-width:640px){
+  .alai-field form,.op-actions,.roster,.alai-field.review-tools { display:grid; width:100%; grid-template-columns:minmax(0,1fr) }
+  .alai-field :is(.ds-btn,input,select,.op-head) { width:100%; min-width:0; box-sizing:border-box }
+  .alai-field input[type=checkbox] { width:auto }
+  .alai-field .cc-hazard-record { padding:.8rem }
+}

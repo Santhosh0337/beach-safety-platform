@@ -38,7 +38,7 @@ import {
 
 export type ZoneClassification = 'low' | 'moderate' | 'high' | 'unknown';
 export type ZoneSource = 'verified' | 'authority' | 'live-model' | 'simulated';
-export type ZoneLevel = 'green' | 'orange' | 'red' | 'gray';
+export type ZoneLevel = 'green' | 'yellow' | 'orange' | 'red' | 'gray';
 
 type Position = [number, number]; // [longitude, latitude] as in GeoJSON
 export interface ZonePolygon {
@@ -66,6 +66,7 @@ export interface SampleReadings {
 }
 
 export interface BeachZone {
+  modelCaution?: boolean;
   id: string;
   beachId: string;
   name: string;
@@ -88,7 +89,8 @@ export interface BeachZone {
 
 export const ZONE_LEVEL_LABEL: Record<ZoneLevel, string> = {
   green: 'Lower assessed risk',
-  orange: 'Caution zone',
+  yellow: 'Caution',
+  orange: 'Elevated risk',
   red: 'High-risk zone',
   gray: 'Unknown / unassessed',
 };
@@ -96,7 +98,8 @@ export const ZONE_LEVEL_LABEL: Record<ZoneLevel, string> = {
 export const ZONE_LEVEL_MEANING: Record<ZoneLevel, string> = {
   green:
     'Lower assessed risk with a stated reason and update time. Not a statement that the area is safe, and never inferred from calm waves alone.',
-  orange: 'Caution: moderate assessed risk. The reason is shown on the zone.',
+  yellow: 'Provisional caution band. Check the forecast reasons.',
+  orange: 'Elevated assessed risk. The reason is shown on the zone.',
   red: 'A verified hazard, authority advisory or clearly labelled demonstration data indicates high risk.',
   gray: 'Unknown, unavailable or unassessed. This is not an indication of safety.',
 };
@@ -104,6 +107,7 @@ export const ZONE_LEVEL_MEANING: Record<ZoneLevel, string> = {
 /** Map fill colours. Meaning is also given by the label and legend, never by colour alone. */
 export const ZONE_LEVEL_COLOR: Record<ZoneLevel, string> = {
   green: '#059669',
+  yellow: '#f9c74f',
   orange: '#ea7b12',
   red: '#dc2626',
   gray: '#64748b',
@@ -169,6 +173,7 @@ export function displayLevel(zone: BeachZone): ZoneDisplay {
     case 'high':
       return { level: 'red' };
     case 'moderate':
+      if (zone.source==='live-model' && zone.modelCaution) return {level:'yellow'};
       return { level: 'orange' };
     case 'low': {
       if (zone.source === 'simulated') {
@@ -282,7 +287,7 @@ export function buildSimulatedZones(beachId: string, lookup: ShorelineLookup = g
 export const SIMULATED_ZONES: readonly BeachZone[] = BEACHES.flatMap((beach) => buildSimulatedZones(beach.id));
 
 export interface LiveIndicatorInput {
-  level: 'red' | 'orange' | 'green' | 'gray';
+  level: 'red' | 'yellow' | 'orange' | 'green' | 'gray';
   reasons: readonly string[];
   /** ISO time the underlying forecast is valid for. */
   modelTime: string | null;
@@ -306,8 +311,9 @@ export function buildLiveIndicatorZone(
   const ring = wholeBand(shoreline.points, BAND);
   if (!ring || ring.some(([lng,lat]) => distanceKm(beach.lat,beach.lng,lat,lng) > MAX_DISPLAY_DISTANCE_KM)) return null;
   const classification: ZoneClassification =
-    input.level === 'red' ? 'high' : input.level === 'orange' ? 'moderate' : input.level === 'green' ? 'low' : 'unknown';
+    input.level === 'red' ? 'high' : (input.level === 'orange'||input.level==='yellow') ? 'moderate' : input.level === 'green' ? 'low' : 'unknown';
   return {
+    modelCaution: input.level==='yellow',
     id: `live-model-${beachId}`,
     beachId,
     name: 'Beach-wide sea-state indicator',

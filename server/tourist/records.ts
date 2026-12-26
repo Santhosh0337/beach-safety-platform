@@ -93,16 +93,17 @@ export async function createHazardReport(
 
 export async function getHazardReportById(
   id: ObjectId,
+  allowedBeachIds: readonly string[],
 ): Promise<HazardReport | null> {
   const collection = await getCollection();
-  return collection.findOne({ _id: id });
+  return collection.findOne({ _id: id, beachId: { $in: [...allowedBeachIds] } });
 }
 
-export async function listHazardReports(): Promise<HazardReport[]> {
+export async function listHazardReports(allowedBeachIds: readonly string[]): Promise<HazardReport[]> {
   const collection = await getCollection();
 
   return collection
-    .find({})
+    .find({ beachId: { $in: [...allowedBeachIds] } })
     .sort({ createdAt: -1 })
     .limit(MAX_REPORTS_PER_REQUEST)
     .toArray();
@@ -120,13 +121,16 @@ export async function updateHazardReportStatus(input: {
   id: ObjectId;
   status: ReportStatus;
   changedBy: string;
+  allowedBeachIds: readonly string[];
 }): Promise<UpdateHazardReportStatusResult> {
   const collection = await getCollection();
   const now = new Date();
 
-  // Read the current status before validating the transition.
+  const scopeFilter = { _id: input.id, beachId: { $in: [...input.allowedBeachIds] } };
+
+  // Scope is enforced in every read and write, including conflict recovery.
   const existing = await collection.findOne(
-    { _id: input.id },
+    scopeFilter,
     { projection: { status: 1 } },
   );
 
@@ -155,7 +159,7 @@ export async function updateHazardReportStatus(input: {
   // authority update cannot overwrite a newer status transition.
   const updated = await collection.findOneAndUpdate(
     {
-      _id: input.id,
+      ...scopeFilter,
       status: currentStatus,
     },
     {
@@ -173,7 +177,7 @@ export async function updateHazardReportStatus(input: {
 
   if (!updated) {
     const latest = await collection.findOne(
-      { _id: input.id },
+      scopeFilter,
       { projection: { status: 1 } },
     );
 
