@@ -107,7 +107,7 @@ export function TopBar({ health, accessGate = false }: { health: HealthState; ac
           </Show>}
 
           <Show when="signed-in">
-            <AccountRole />
+            <span id="alai-bell-slot" /><AccountRole />
             <UserButton />
           </Show>
         </div>

@@ -1,3 +1,4 @@
+import {Skeleton} from '../Skeleton';
 import { formatAge, formatDateTime } from './format';
 import type { MarineResponse } from './types';
 import { useResource } from './useResource';
@@ -50,7 +51,7 @@ export function ConditionTiles({ beachId, beachName }: { beachId: string; beachN
 
       {state.kind === 'loading' && (
         <p className="vs-hint vs-pad" role="status">
-          Loading the forecast… the first request after a quiet period can take up to a minute.
+          <Skeleton label="Loading the forecast…"/> The first request after a quiet period can take up to a minute.
         </p>
       )}
 

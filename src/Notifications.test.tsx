@@ -40,3 +40,19 @@ it('offers tracking only for linked exercises and uses inbox-specific actions',(
   expect(html.match(/>Mark as read</g)).toHaveLength(3);
   expect(html).toContain('Show read notifications');
 });
+it('distinguishes category, priority and unread counts, and limits bulk reads to the feed',()=>{
+  const at=new Date().toISOString();
+  const data={checked:at,truncated:false,items:[
+    {id:'a',at,kind:'report',label:'Report · under-review',acknowledged:false},
+    {id:'b',at,kind:'exercise',label:'SOS · on-scene',urgent:true,acknowledged:false}
+  ]};
+  read.mockReturnValue({state:{kind:'ok',data}});
+  expect(render()).toContain('Mark all as read');
+  expect(render()).toContain('data-kind="report"');
+  const priority=renderToStaticMarkup(<Notifications priority choose={()=>{}}/>);
+  expect(priority.indexOf('SOS · on scene')).toBeLessThan(priority.indexOf('Report · under review'));
+  data.truncated=true;
+  expect(render()).toContain('Mark latest 50 as read');
+  data.items.forEach(item=>item.acknowledged=true);
+  expect(render()).not.toContain('Mark latest');
+});

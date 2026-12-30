@@ -20,7 +20,7 @@ export function formatDateTime(value: string | null | undefined): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? 'Not available'
-    : date.toLocaleString();
+    : date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})+' IST';
 }
 
 export function formatDate(value: string | null | undefined): string {
@@ -28,7 +28,7 @@ export function formatDate(value: string | null | undefined): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? 'Not available'
-    : date.toLocaleDateString();
+    : date.toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'});
 }
 
 export function formatAge(seconds: number | null | undefined): string {

@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import './styles/dashboard.css';
 import './styles/shared.css';
-import { AuthorityGate } from './features/monitoring/AuthorityGate';
+import {Skeleton} from './Skeleton';
+import './styles/workspaces.css';
 import { useApiHealth } from './hooks/useApiHealth';
 import { LandingPage } from './landing';
-import { TouristPage } from './tourist/TouristPage';
+const TouristPage=lazy(()=>import('./tourist/TouristPage').then(m=>({default:m.TouristPage})));
+const AuthorityGate=lazy(()=>import('./features/monitoring/AuthorityGate').then(m=>({default:m.AuthorityGate})));
 
 function getCurrentPath() {
   return window.location.pathname.replace(/\/+$/, '') || '/';
@@ -96,7 +98,7 @@ export default function App() {
   }, [path]);
 
   if (path === '/tourist') {
-    return <TouristPage />;
+    return <Suspense fallback={<Skeleton label="Opening beach dashboard"/>}><TouristPage /></Suspense>;
   }
 
   if (path !== '/dashboard') {
@@ -117,5 +119,5 @@ export default function App() {
     );
   }
 
-  return <AuthorityGate health={health} />;
+  return <Suspense fallback={<Skeleton label="Opening monitoring"/>}><AuthorityGate health={health} /></Suspense>;
 }

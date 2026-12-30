@@ -1,3 +1,5 @@
+import {formatDateTime} from '../tourist/format';
+import {Skeleton} from '../Skeleton';
 import { useEffect, useState } from 'react';
 import { SectionHeader } from './ui';
 
@@ -105,7 +107,7 @@ export function StatusSection() {
               <p className="bs-body-md bs-muted">
                 {slow
                   ? 'Still waiting. The server may be waking up after a period of inactivity, which can take up to a minute.'
-                  : 'Contacting the API server…'}
+                  : <Skeleton label="Checking API"/>}
               </p>
             ) : null}
 
@@ -140,7 +142,7 @@ export function StatusSection() {
                   </div>
                   <div>
                     <dt>SERVER TIME</dt>
-                    <dd>{state.data.timestamp}</dd>
+                    <dd>{formatDateTime(state.data.timestamp)}</dd>
                   </div>
                 </dl>
               </>

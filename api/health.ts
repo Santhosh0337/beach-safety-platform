@@ -12,7 +12,7 @@ export default function handler(req: VercelRequest, res: VercelResponse): void {
   res.status(200).json({
     status: 'ok',
     service: 'beach-safety-platform',
-    environment: process.env.VERCEL_ENV ?? 'local',
+    environment: process.env.VERCEL_ENV ?? (process.env.RENDER==='true' ? 'production' : 'local'),
     timestamp: new Date().toISOString(),
   });
 }

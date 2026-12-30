@@ -14,9 +14,28 @@ const pushStatus = {
   unknown:'Last push outcome unknown',
   expired:'Subscription expired · enable again'
 };
-const date = (s:string) => new Date(s).toLocaleString('en-IN');
+import {createPortal} from 'react-dom';
+import {Skeleton} from './Skeleton';
+import {formatDateTime as date} from './tourist/format';
 
-export function Notifications({choose}:{choose:(id:string)=>void}) {
+function revealInbox() {
+  const box=document.querySelector<HTMLDetailsElement>('#notifications');
+  if(!box) return;
+  box.open=true;
+  box.querySelector('summary')?.focus({preventScroll:true});
+  box.scrollIntoView({block:'start'});
+}
+
+export function Notifications({choose,priority}:{choose:(id:string,track?:boolean,history?:boolean)=>void;priority?:boolean}) {
+  const [slot,setSlot]=useState<HTMLElement|null>(null);
+  useEffect(()=>{
+    const frame=requestAnimationFrame(()=>setSlot(document.getElementById('alai-bell-slot')));
+    const open=()=>{if(location.hash==='#notifications') revealInbox();};
+    open();
+    window.addEventListener('hashchange',open);
+    return ()=>{cancelAnimationFrame(frame);window.removeEventListener('hashchange',open);};
+  },[]);
+  useEffect(()=>{if(priority) revealInbox();},[priority]);
   const {state,reload} = useResource<Updates>(path,true);
   const {send,failed,busy,message,clear} = useWrite();
   const [problem,setProblem] = useState('');
@@ -28,7 +47,8 @@ export function Notifications({choose}:{choose:(id:string)=>void}) {
     cancel.current();
     setProblem('');
     setTracking(!!exerciseId);
-    choose(beachId);
+    choose(beachId,!!exerciseId,!!exerciseId);
+    if(!exerciseId) document.getElementById('notifications')?.removeAttribute('open');
     if (!exerciseId) {
       const frame = requestAnimationFrame(()=>{
         (document.getElementById('overview') ?? document.getElementById('map-heading'))?.scrollIntoView({block:'center'});
@@ -43,6 +63,7 @@ export function Notifications({choose}:{choose:(id:string)=>void}) {
       if (!card || !history) return;
       cancel.current();
       setTracking(false);
+      document.getElementById('notifications')?.removeAttribute('open');
       history.open = true;
       card.focus({preventScroll:true});
       card.scrollIntoView({block:'start'});
@@ -51,6 +72,7 @@ export function Notifications({choose}:{choose:(id:string)=>void}) {
     const timeout = window.setTimeout(()=>{
       cancel.current();
       setTracking(false);
+      revealInbox();
       setProblem('Request unavailable in the current exercise list. Refresh notifications and try again.');
     },22000);
     const stop = () => { cancel.current(); setTracking(false); };
@@ -70,6 +92,8 @@ export function Notifications({choose}:{choose:(id:string)=>void}) {
   const [all,setAll] = useState(false);
   const data = state.kind==='ok' ? state.data : null;
   const fresh = data?.items.filter(i=>!i.acknowledged) ?? [];
+  const visible = all ? (data?.items ?? []) : fresh;
+  const list = priority?[...visible].sort((a,b)=>Number(!!b.urgent)-Number(!!a.urgent)):visible;
   const urgent = fresh.filter(i=>i.urgent).length;
   const supported = typeof window!=='undefined' && window.isSecureContext && 'serviceWorker' in navigator &&
     'PushManager' in window && 'Notification' in window;
@@ -99,11 +123,20 @@ export function Notifications({choose}:{choose:(id:string)=>void}) {
       setProblem('Could not enable push. Check browser permissions and retry.');
     } finally { setEnabling(false); }
   }
-  return <details className="cc-panel cc-hazard-body alai-field alai-updates">
-    <summary>Notifications <span aria-live="polite">
+  return <>
+    {slot && createPortal(<button type="button" aria-controls="notifications"
+      aria-label={data?'Notifications, '+fresh.length+(data.truncated?' in latest 50':'')+' unread':'Open notifications'}
+      className="alai-bell" onClick={revealInbox}>
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <path d="M5 10a7 7 0 0 1 14 0c0 5 2 5 2 7H3c0-2 2-2 2-7ZM10 21h4M12 2v1"/>
+      </svg>
+      {data && <b data-urgent={urgent>0}>{fresh.length}{data.truncated?'*':''}</b>}
+    </button>,slot)}
+    <details id="notifications" className="cc-panel cc-hazard-body alai-field alai-updates">
+    <summary>{priority?'Priority alerts · Urgent first':'Notifications'} <span aria-live="polite">
       {data ? <><span className="op-tag">{fresh.length} new</span>
         {urgent>0 && <span className="op-tag urgent">{urgent} urgent</span>}</> :
-        state.kind==='error' ? 'Unavailable · expand to retry' : 'Checking…'}
+        state.kind==='error' ? 'Unavailable · expand to retry' : <Skeleton label="Checking updates"/>}
     </span></summary>
     <div className="op-head">
       <small>{data && 'Checked '+date(data.checked)+' · '}Refreshes every 30 seconds while visible</small>
@@ -117,15 +150,18 @@ export function Notifications({choose}:{choose:(id:string)=>void}) {
     {problem && <p role="alert">{problem}</p>}
     {data && <>
       <div className="op-head">
-        <strong>{data.truncated?'Latest 50 updates':data.items.length+' updates'}</strong>
+        <strong>{data.truncated?'Latest 50 updates':visible.length+' of '+data.items.length+' updates'}</strong>
+        {fresh.length>0 && <button type="button" className="ds-btn" disabled={locked}
+          onClick={async()=>{clear();setProblem('');if(await send(path,{action:'read-all',ids:fresh.map(i=>i.id)})) reload();}}>
+          {data.truncated?'Mark latest 50 as read':'Mark all as read'}</button>}
         <button className="ds-btn" type="button" aria-pressed={all} onClick={()=>setAll(!all)}>
           {all?'Show new only':'Show read notifications'}</button>
       </div>
-      {!(all?data.items:fresh).length && <p>{all?'No current updates.':'No new updates in this list.'}</p>}
-      <div className="update-list">{(all?data.items:fresh).map(item=>
-        <div className="op-head" key={item.id}>
+      {!list.length && <p>{all?'No current updates.':'No new updates in this list.'}</p>}
+      <div className="update-list">{list.map(item=>
+        <div className="op-head" key={item.id} data-urgent={item.urgent}>
           <div><strong>{getBeach(item.beachId)?.name ?? item.beachId}</strong>
-            <span className={'op-tag'+(item.urgent?' urgent':'')}>{item.label}</span>
+            <span className={'op-tag'+(item.urgent?' urgent':'')} data-kind={item.kind}>{item.label.replace(/[-_]/g,' ')}</span>
             <time dateTime={item.at}>{date(item.at)}</time></div>
           <div className="update-buttons">
             <button type="button" className="ds-btn" onClick={()=>navigate(item.beachId)}>View beach</button>
@@ -147,5 +183,5 @@ export function Notifications({choose}:{choose:(id:string)=>void}) {
           !supported && <p>This browser does not support push here.</p>}
       </details>}
     </>}
-  </details>;
+  </details></>;
 }

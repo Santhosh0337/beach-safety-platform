@@ -73,6 +73,18 @@ export async function feed(db: Db, user: string, access: UserAccess, now: Date) 
   return {items, truncated: unique.length>limit, checked: now.toISOString()};
 }
 
+// Accept only the snapshot the browser saw, intersected with the current account scope.
+export async function markRead(db:Db, items:UpdateItem[], ids:unknown, now:Date) {
+  if (!Array.isArray(ids) || !ids.length || ids.length>limit ||
+      !ids.every(id=>typeof id==='string' && /^[a-f0-9]{64}$/.test(id))) return false;
+  const requested=new Set(ids);
+  const changes=items.filter(i=>!i.acknowledged && requested.has(i.id));
+  if(changes.length) await receipts(db).bulkWrite(changes.map(({id})=>({
+    updateOne:{filter:{_id:id},update:{$setOnInsert:{acknowledged:now,expires:new Date(+now+31*day)}},upsert:true}
+  })));
+  return true;
+}
+
 export async function acknowledge(db: Db, items: UpdateItem[], id: string, now: Date) {
   if (!items.some(item=>item.id===id)) return false;
   await receipts(db).updateOne({_id:id},{$setOnInsert:{

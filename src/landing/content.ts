@@ -1,4 +1,4 @@
-export type DevStatus = 'IN PROGRESS' | 'PLANNED';
+export type DevStatus = 'PROTOTYPE' | 'PLANNED';
 
 export const SECTION_IDS = ['platform', 'roles', 'risk', 'status'] as const;
 
@@ -17,27 +17,27 @@ export const FEATURES: ReadonlyArray<{
 }> = [
   {
     index: '01',
-    title: 'Zone-level risk map',
+    title: 'Beach risk map',
     body: 'A beach-wide modelled forecast indicator with reasons, sources and timestamps. Simulated example zones are labelled separately. Verified local safety zones are not yet available.',
-    status: 'IN PROGRESS',
+    status: 'PROTOTYPE',
   },
   {
     index: '02',
     title: 'Advisories and hazards',
     body: 'Manual, source-linked notices where available. Recorded closures and critical hazards take precedence.',
-    status: 'IN PROGRESS',
+    status: 'PROTOTYPE',
   },
   {
     index: '03',
     title: 'Reports and incidents',
     body: 'Signed-in visitors can submit hazard reports. Assigned authority accounts can view reports for their regions. Incident exercises are private simulations.',
-    status: 'IN PROGRESS',
+    status: 'PROTOTYPE',
   },
   {
     index: '04',
     title: 'Role-based access',
     body: 'Accounts start as tourists. An administrator assigns other roles and authority regions; fisherman and lifeguard accounts have separate exercise tools.',
-    status: 'IN PROGRESS',
+    status: 'PROTOTYPE',
   },
 ];
 
@@ -57,57 +57,57 @@ export const ROLES: readonly RoleInfo[] = [
     label: 'Tourist',
     title: 'Know the risk before you go.',
     summary:
-      'See how each part of a beach is assessed, read the advisories, and report hazards you find.',
+      'Check modelled conditions, explore the map and follow your requests.',
     items: [
-      'View beach zones with an explained risk rating',
-      'Read official advisories and known hazards',
+      'Explore forecast indicators and clearly labelled example zones',
+      'Read available notices and check their sources',
       'Report hazards and follow their status',
       'Practise a missing-person or SOS scenario',
     ],
     note: 'In this prototype, SOS is not connected to any emergency service.',
-    status: 'IN PROGRESS',
+    status: 'PROTOTYPE',
   },
   {
     id: 'fisherman',
     label: 'Fisherman',
     title: 'Plan the trip, then check back in.',
     summary:
-      'Check zone suitability against safety, weather and restriction information before heading out.',
+      'Review wind and restrictions, then practise checking in after a trip.',
     items: [
       'Review posted restrictions and unknown conditions',
       'Register a trip with departure and expected-return times',
       'Share location updates only with your consent',
       'Confirm a safe return; overdue trips are flagged for follow-up',
     ],
-    note: 'Suitability refers to safety and restrictions, not to catch success.',
-    status: 'IN PROGRESS',
+    note: 'Fishing suitability is unassessed. Trip monitoring is simulated.',
+    status: 'PROTOTYPE',
   },
   {
     id: 'lifeguard',
     label: 'Lifeguard',
     title: 'See what needs attention first.',
-    summary: 'Receive assigned incidents with priority and location, and keep the record current.',
+    summary: 'Track assigned simulations, record observations and review case history.',
     items: [
       'Acknowledge assignments and update status: en route, on scene, resolved',
       'Record observations for assigned exercises',
       'Review relevant zone conditions for an incident',
       'Escalate to the coastal authority when needed',
     ],
-    status: 'IN PROGRESS',
+    status: 'PROTOTYPE',
   },
   {
     id: 'authority',
     label: 'Authority',
     title: 'One view of the coastline.',
     summary:
-      'Review reports, record incidents and follow assigned exercises.',
+      'Manage incidents, view registry analytics and review Gemini suggestions.',
     items: [
       'Overview of zones, advisories, reports and incidents',
       'Create and manage advisories and restrictions',
       'Review and verify reports; assign lifeguards to incidents',
       'Track record histories and regional access',
     ],
-    status: 'IN PROGRESS',
+    status: 'PROTOTYPE',
   },
 ];
 

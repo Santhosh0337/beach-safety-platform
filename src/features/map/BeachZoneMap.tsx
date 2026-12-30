@@ -1,3 +1,4 @@
+import {Skeleton} from '../../Skeleton';
 import { useMemo, useState } from 'react';
 import type { Beach } from '../../../shared/geo/beaches';
 import { buildBeachMapModel, type LiveEvidence } from '../../../shared/geo/mapModel';
@@ -81,7 +82,7 @@ export function BeachZoneMap({
           <p className="ds-map-note">
             {model.emptyMessage ?? NO_ZONE_DATA_MESSAGE}{' '}
             {!includeSimulated && (risk.kind === 'loading'
-              ? 'Loading the sea-state indicator…'
+              ? <Skeleton label="Loading the sea-state indicator"/>
               : 'Unknown is never treated as safe.')}
             {!includeSimulated && live && (
               <>

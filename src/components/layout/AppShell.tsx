@@ -33,9 +33,12 @@ export function AppShell({ health, children, showRail = true }: { health: Health
             {NAV_ITEMS.map((item) => (
               <li key={item.name}>
                 <button type="button" className="cc-rail__item" onClick={() => {
+                  window.dispatchEvent(new CustomEvent('alai-section',{detail:item.name}));
+                  requestAnimationFrame(()=>{
                   const target = document.getElementById('desk-'+item.name) ?? document.getElementById('region-heading');
                   target?.focus({preventScroll:true});
                   target?.scrollIntoView({block:'start'});
+                  });
                 }}>
                   <NavIcon name={item.name} />
                   <span className="cc-rail__label">{item.label}</span>

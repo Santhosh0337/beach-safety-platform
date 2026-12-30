@@ -2,7 +2,8 @@ import { type FormEvent } from 'react';
 import { topics, type Coast } from '../shared/notices';
 import { useResource } from './tourist/useResource';
 import { useWrite } from './useWrite';
-const date=(s:string)=>new Date(s).toLocaleString('en-IN');
+import {formatDateTime as date} from './tourist/format';
+import {Skeleton} from './Skeleton';
 export function CoastPanel({beachId,manage=false}:{beachId:string;manage?:boolean}){
   const path='/api/coast?beachId='+encodeURIComponent(beachId);
   const {state,reload}=useResource<Coast>(path,false);
@@ -20,7 +21,7 @@ export function CoastPanel({beachId,manage=false}:{beachId:string;manage?:boolea
       <button className="ds-btn" disabled={busy||state.kind==='loading'} onClick={()=>{clear();reload();}}>Refresh notices</button></div>
     <p>Manual entries · Check each original source. No automatic official feed.</p>
 
-    {state.kind==='error'?<p role="alert">{state.message} Check local notices or refresh.</p>:state.kind==='loading'?<p role="status">Loading…</p>:message&&<p role={failed?'alert':'status'}>{message}</p>}
+    {state.kind==='error'?<p role="alert">{state.message} Check local notices or refresh.</p>:state.kind==='loading'?<Skeleton label="Loading notices"/>:message&&<p role={failed?'alert':'status'}>{message}</p>}
     {data&&<>
       {!data.notices.length&&<p>No current entries for hazards, facilities or restrictions. Conditions remain unconfirmed.</p>}
       {data.notices.map(n=><article className="cc-hazard-record" key={n.id}><strong>{n.topic} · {n.title}</strong>

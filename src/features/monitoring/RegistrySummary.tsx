@@ -1,10 +1,11 @@
+import {Skeleton} from '../../Skeleton';
 import { hazardDisplayStatus, type HazardList } from '../../../shared/hazards';
 import { useResource } from '../../tourist/useResource';
 import type { Kind } from './HazardRegistryPanel';
 
 function SummaryRow({ kind, beachId }: { kind: Kind; beachId: string }) {
   const { state } = useResource<HazardList>('/api/registries?kind='+kind+'&beachId='+encodeURIComponent(beachId), true);
-  if (state.kind !== 'ok') return <tr><th>{kind}</th><td colSpan={5}>{state.kind === 'loading' ? 'Loading…' : 'Unavailable'}</td></tr>;
+  if (state.kind !== 'ok') return <tr><th>{kind}</th><td colSpan={5}>{state.kind === 'loading' ? <Skeleton label="Loading…"/> : 'Unavailable'}</td></tr>;
   const { hazards, asOf, truncated } = state.data;
   const totals = { draft: 0, verified: 0, expired: 0, resolved: 0 };
   for (const row of hazards) totals[hazardDisplayStatus(row, Date.parse(asOf))]++;

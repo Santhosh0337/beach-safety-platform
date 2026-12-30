@@ -41,7 +41,7 @@ export function BeachOverview({ beach }: { beach: Beach }) {
             Safety zones
           </li>
           <li>
-            <span className="vs-badge">None connected</span>
+            <span className="vs-badge">See local notices</span>
             Hazards, advisories, facilities
           </li>
         </ul>

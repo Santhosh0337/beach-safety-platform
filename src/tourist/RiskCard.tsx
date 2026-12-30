@@ -1,3 +1,4 @@
+import {Skeleton} from '../Skeleton';
 import { RiskIcon } from '../components/ui/icons';
 import { formatAge, formatDateTime } from './format';
 import type { RiskLevel, RiskResponse } from './types';
@@ -53,7 +54,7 @@ export function RiskCard({
       <div className="vs-riskcard__body">
         {state.kind === 'loading' && (
           <p className="vs-hint" role="status">
-            Loading the indicator… the first request after a quiet period can take up to a minute.
+            <Skeleton label="Loading the indicator…"/> The first request after a quiet period can take up to a minute.
           </p>
         )}
 

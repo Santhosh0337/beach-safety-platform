@@ -1,3 +1,4 @@
+import {Skeleton} from '../../Skeleton';
 import { getBeachesForState, type Beach } from '../../../shared/geo/beaches';
 import { displayLevel, getZonesForBeach } from '../../../shared/geo/zones';
 import { DataBadge } from '../../components/ui/DataBadge';
@@ -66,7 +67,7 @@ export function KpiStrip({ beach, marine, showSimulated }: { beach: Beach; marin
       {tiles.map((tile) => (
         <div key={tile.label} className="cc-kpi">
           <span className="cc-kpi__label">{tile.label}</span>
-          <span className="cc-kpi__value">{tile.value}</span>
+          <span className="cc-kpi__value">{tile.value==='Loading'?<Skeleton label="Loading forecast age"/>:tile.value}</span>
           <span className="cc-kpi__sub">
             {tile.sim && <DataBadge provenance="simulated" />} {tile.sub}
           </span>

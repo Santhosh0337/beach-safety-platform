@@ -2,7 +2,7 @@ import type { VercelRequest,VercelResponse } from '@vercel/node';
 import { authenticateClerkRequest } from '../server/auth/clerk.js';
 import { getUserAccess } from '../server/auth/roles.js';
 import { getDb } from '../server/db/mongodb.js';
-import { acknowledge, feed } from '../server/notifications.js';
+import { acknowledge, feed, markRead } from '../server/notifications.js';
 import { config, register, subscriptions, validEndpoint } from '../server/push.js';
 
 export default async function handler(req:VercelRequest,res:VercelResponse) {
@@ -20,7 +20,10 @@ export default async function handler(req:VercelRequest,res:VercelResponse) {
     const col=subscriptions(db);
     const publicKey=config()?.publicKey ?? null;
     if(req.method==='POST' && !match) {
-      if(req.body?.action==='unsubscribe') await col.deleteOne({_id:user});
+      if(req.body?.action==='read-all') {
+        const {items}=await feed(db,user,await getUserAccess(user),now);
+        if(!await markRead(db,items,req.body.ids,now)) return fail(400,'Invalid selection. Refresh the inbox.');
+      } else if(req.body?.action==='unsubscribe') await col.deleteOne({_id:user});
       else if(req.body?.action==='subscribe' && publicKey && validEndpoint(req.body.endpoint)) {
         await register(db,user,req.body.endpoint,now);
       } else return fail(400,'Push unavailable or browser provider unsupported.');

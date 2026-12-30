@@ -1,0 +1,66 @@
+.vs [hidden], .cc-page [hidden] {display:none!important}
+.alai-heading, .alai-nav {display:flex; align-items:center; flex-wrap:wrap; gap:.65rem}
+.alai-heading {justify-content:space-between; padding-block:.8rem; overflow-wrap:anywhere}
+.alai-heading strong {display:block; color:var(--vs-link); font-size:.83rem; letter-spacing:.05em; margin-bottom:.35rem}
+.alai-heading small {color:var(--vs-muted)}
+.alai-nav {margin-block:.85rem; gap:.45rem}
+.alai-nav :is(a,button), .alai-bell {
+  display:inline-flex; align-items:center; justify-content:center; gap:.4rem;
+  color:inherit; background:transparent; border:1px solid var(--ds-border);
+  min-height:44px; border-radius:.8rem; padding:.65rem .95rem;
+  font:inherit; font-size:.94rem; font-weight:650; cursor:pointer; text-decoration:none
+}
+.alai-nav :is(a,button):hover, .alai-bell:hover {border-color:currentColor}
+.alai-nav [aria-pressed=true] {background:var(--ds-link);color:var(--ds-surface);border-color:transparent}
+.alai-nav .alai-sos {background:#a83329;color:white;border:2px solid transparent}
+.alai-nav .alai-sos[aria-pressed=true] {outline:2px solid currentColor;outline-offset:-5px}
+.alai-demo {padding:.9rem;border-left:4px solid #d48b20;background:color-mix(in srgb,#e4a433 13%,transparent);font-weight:650}
+#overview,#notifications,#exercises,.cc-page [id^=desk-],#beaches {scroll-margin-top:9rem}
+.alai-stack,.alai-history {display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+.alai-history {margin-top:.85rem}
+#alai-bell-slot:empty {display:none}
+.alai-bell {padding:.3rem .55rem;border-radius:2rem;min-width:44px}
+.alai-bell b {font-size:.8rem;min-width:1.35rem;padding:.15rem .3rem;border-radius:1rem;background:#146282;color:white}
+.alai-bell b[data-urgent=true] {background:#aa3228}
+.alai-updates .op-tag[data-kind]:not(.urgent) {background:#17646c;color:white;text-transform:none}
+.alai-updates .op-tag[data-kind=report]:not(.urgent) {background:#604699}
+.alai-updates .op-tag[data-kind=notice]:not(.urgent) {background:#89510f}
+.alai-skeleton {display:grid;gap:.48rem;padding:.65rem;min-width:4rem;max-width:100%}
+.alai-skeleton span {display:block;background:currentColor;opacity:.14;height:.72rem;border-radius:.5rem}
+.alai-skeleton span:nth-child(2) {width:81%}
+.alai-skeleton span:last-child {width:54%}
+@media(prefers-reduced-motion:no-preference){
+  .alai-skeleton span {animation:alai-fade 1.2s ease-in-out infinite alternate}
+}
+@keyframes alai-fade {to{opacity:.055}}
+@media(max-width:760px){
+  .vs .vs-topbar {position:static}
+  .vs .vs-topbar__right,.vs .vs-topbar__left {width:100%;justify-content:space-between;gap:.55rem}
+  .vs .vs-brand__sub,.vs .vs-tag {display:none}
+  .alai-nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .alai-nav :is(button,a) {height:100%;padding:.55rem;font-size:.88rem;overflow-wrap:anywhere;text-align:center}
+  .alai-nav :last-child:nth-child(odd) {grid-column:1/-1}
+  .alai-heading {gap:.4rem}
+  .alai-heading .vs-btn {width:100%}
+  .alai-history article,.alai-stack,.alai-field {min-width:0;overflow-wrap:anywhere}
+  .vs #notifications,.vs #exercises,.vs #overview {scroll-margin-top:1rem}
+}
+.alai-updates .update-list > [data-urgent=true] {border-inline-start:3px solid #ce5048;padding-inline-start:.8rem}
+.vs .vs-foot summary,#overview summary {cursor:pointer;font-weight:650;padding-block:.8rem}
+.vs #overview .vs-section {margin-top:1rem}
+.vs #exercises {margin-top:1rem}
+.alai-nav button:focus-visible,.alai-bell:focus-visible {outline:3px solid var(--ds-link);outline-offset:3px}
+.vs .alai-heading {
+  background:linear-gradient(105deg,var(--vs-card),var(--vs-tint-ocean));
+  border:1px solid var(--vs-border); border-radius:1rem; padding:clamp(.9rem,2vw,1.45rem);margin-top:1rem
+}
+.alai-heading>div {flex:1 1 15rem}
+.alai-heading .vs-h2 {font-size:clamp(1.3rem,2vw,1.85rem);margin-bottom:.25rem}
+.alai-source {display:inline-flex;align-items:center;gap:.4rem;font-weight:650;font-size:.87rem;
+  padding:.45rem .8rem;border:1px solid var(--vs-border);background:var(--vs-card);border-radius:2rem}
+.alai-source[data-demo=true] {border-color:#b97a20;background:var(--vs-warn-bg)}
+.alai-nav svg {flex-shrink:0}
+@media(max-width:430px){
+  .vs .alai-nav button:not(.alai-sos) svg {display:none}
+  .vs .vs-auth,.cc-shell .cc-auth {flex-wrap:wrap}
+}

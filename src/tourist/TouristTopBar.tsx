@@ -1,9 +1,10 @@
-import { AccountRole } from '../components/ui/AccountRole';
+import type {UserRole} from '../../shared/access';
+import '../components/ui/account-role.css';
 import { Show, SignInButton, SignUpButton, UserButton } from '@clerk/react';
 import { LogoMark } from '../components/ui/icons';
 import { ThemeSelector } from '../components/ui/ThemeSelector';
 
-export function TouristTopBar() {
+export function TouristTopBar({role}:{role?:UserRole}) {
   return (
     <header className="vs-topbar">
       <div className="vs-wrap vs-topbar__in">
@@ -19,7 +20,7 @@ export function TouristTopBar() {
           <a className="vs-link" href="/">
             Home
           </a>
-          <a className="vs-link" href="#exercises">Role exercises</a>
+
           <a className="vs-link" href="/dashboard">
             Authority dashboard
           </a>
@@ -41,7 +42,8 @@ export function TouristTopBar() {
               </SignUpButton>
             </Show>
             <Show when="signed-in">
-              <AccountRole />
+              <span id="alai-bell-slot" />
+              {role && <span className="alai-account-role">{role[0].toUpperCase()+role.slice(1)}</span>}
               <UserButton />
             </Show>
           </div>

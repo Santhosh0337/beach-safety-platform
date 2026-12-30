@@ -1,5 +1,9 @@
 import type { Beach } from '../../shared/geo/beaches';
-import { BeachZoneMap } from '../features/map/BeachZoneMap';
+import {lazy,Suspense} from 'react';
+import {Skeleton} from '../Skeleton';
+import type {Panel} from './workspaces';
+import type {UserRole} from '../../shared/access';
+const BeachZoneMap=lazy(()=>import('../features/map/BeachZoneMap').then(m=>({default:m.BeachZoneMap})));
 import { BeachOverview } from './BeachOverview';
 import { ConditionTiles } from './ConditionTiles';
 import { ReportEntry } from './ReportEntry';
@@ -14,32 +18,24 @@ import { VisitorIcon } from './visitorIcons';
  * remain on screen.
  */
 export function BeachView({
-  beach,
+  beach, role, panel, onCreated,
   showSimulated,
   onToggleSimulated,
 }: {
-  beach: Beach;
+  beach: Beach; role:UserRole; panel:Panel; onCreated:()=>void;
   showSimulated: boolean;
   onToggleSimulated: (value: boolean) => void;
 }) {
   return (
     <>
-      <section id="overview" className="vs-section" aria-labelledby="vs-overview-title">
-        <div className="vs-section__head">
-          <h2 id="vs-overview-title" className="vs-h2">
-            {beach.name}
-          </h2>
-          <p className="vs-hint">Beach overview</p>
-        </div>
-        <BeachOverview beach={beach} />
-      </section>
-
+      <div id="overview" hidden={panel!=='conditions'}>
+      {role==='fisherman' && <p className="alai-demo">Fishing suitability is unassessed. Review restrictions and wind before planning a trip.</p>}
       <section id="conditions" className="vs-section" aria-labelledby="vs-conditions-title">
         <div className="vs-section__head">
           <h2 id="vs-conditions-title" className="vs-h2">
             Conditions near {beach.name}
           </h2>
-          <p className="vs-hint">Modelled forecast information, not direct measurements at the beach.</p>
+          <p className="vs-hint">Forecast · Modelled sea conditions, not direct beach measurements.</p>
         </div>
         {beach.marineDataSupported ? (
           <div className="vs-conditions">
@@ -58,7 +54,9 @@ export function BeachView({
         )}
       </section>
 
-      <section id="map" className="vs-section" aria-labelledby="vs-map-title">
+      <details><summary>Location and data coverage</summary><BeachOverview beach={beach}/></details>
+      </div>
+      <section hidden={panel!=='map'} id="map" className="vs-section" aria-labelledby="vs-map-title">
         <div className="vs-section__head">
           <h2 id="vs-map-title" className="vs-h2">
             Beach safety map
@@ -75,10 +73,10 @@ export function BeachView({
             <span className="vs-hint"> Show clearly labelled SIMULATED example zones (not real conditions)</span>
           </span>
         </label>
-        <BeachZoneMap beach={beach} includeSimulated={showSimulated} variant="visitor" />
+        {panel==='map' && <Suspense fallback={<Skeleton label="Loading map"/>}><BeachZoneMap beach={beach} includeSimulated={showSimulated} variant="visitor" /></Suspense>}
       </section>
 
-      <section id="info" className="vs-section" aria-labelledby="vs-info-title">
+      <section hidden={panel!=='info' && !(role==='fisherman'&&panel==='conditions')} id="info" className="vs-section" aria-labelledby="vs-info-title">
         <div className="vs-section__head">
           <h2 id="vs-info-title" className="vs-h2">
             Hazards, advisories and facilities
@@ -88,12 +86,12 @@ export function BeachView({
         <CoastPanel beachId={beach.id} />
       </section>
 
-      <section id="help" className="vs-section" aria-labelledby="vs-help-title">
+      <section hidden={panel!=='help'} id="help" className="vs-section" aria-labelledby="vs-help-title">
         <div className="vs-section__head">
           <h2 id="vs-help-title" className="vs-h2">
             Report a hazard or get help
           </h2>
-          <p className="vs-hint">In a real emergency in India, call 112. This prototype does not contact emergency services.</p>
+
         </div>
         <div className="vs-help">
           <div className="vs-panel">
@@ -116,8 +114,11 @@ export function BeachView({
             </div>
           </div>
         </div>
-        <div id="exercises">{showSimulated ? <p>Turn demonstration mode off to open private exercises.</p> : <FieldDesk beachId={beach.id} />}</div>
       </section>
+      <div id="exercises" hidden={!['create','exercises','history'].includes(panel)}>
+        <FieldDesk beachId={beach.id} mode={panel==='create'?'create':panel==='history'?'history':
+          role==='lifeguard'||role==='fisherman'?'active':'all'} onCreated={onCreated}/>
+      </div>
     </>
   );
 }

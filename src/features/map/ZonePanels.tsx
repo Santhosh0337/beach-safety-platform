@@ -1,3 +1,4 @@
+import {Skeleton} from '../../Skeleton';
 import type { Beach } from '../../../shared/geo/beaches';
 import {
   NO_ZONE_DATA_MESSAGE,
@@ -92,7 +93,7 @@ const fmtDegrees = (value: number | null | undefined) =>
  */
 function LiveReadings({ beachId }: { beachId: string }) {
   const { state } = useResource<MarineResponse>(`/api/marine?beachId=${encodeURIComponent(beachId)}`, false);
-  if (state.kind === 'loading') return <span>Loading forecast readings…</span>;
+  if (state.kind === 'loading') return <Skeleton label="Loading forecast readings"/>;
   if (state.kind === 'error') return <span>Forecast readings could not be loaded: {state.message}</span>;
   if (state.kind !== 'ok') return null;
   const d = state.data.data;

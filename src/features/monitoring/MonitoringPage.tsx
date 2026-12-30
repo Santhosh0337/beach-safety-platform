@@ -1,7 +1,7 @@
 import { FieldDesk, ExerciseInbox } from '../../FieldDesk';
 import { CoastPanel } from '../../CoastPanel';
 import { RegistrySummary } from './RegistrySummary';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { authorizedBeachIds, type UserAccess } from '../../../shared/access';
 import { getBeach, type Beach } from '../../../shared/geo/beaches';
 import { getRegion } from '../../../shared/geo/states';
@@ -29,7 +29,9 @@ import { HazardRegistryPanel } from './HazardRegistryPanel';
  * Everything for ONE beach. MonitoringPage renders this with `key={beach.id}`, so switching beach
  * remounts it: the forecast, map, selected zone and map status of the previous beach cannot remain.
  */
-function BeachWorkspace({ beach, showSimulated, canViewReports }: { beach: Beach; showSimulated: boolean; canViewReports: boolean }) {
+const sections={monitoring:'Conditions & map',incidents:'Incidents & assignment',advisories:'Hazards & notices',analytics:'Analytics',reports:'Reports & Gemini'};
+type Section=keyof typeof sections;
+function BeachWorkspace({ beach, showSimulated, canViewReports, section }: { section:Section; beach: Beach; showSimulated: boolean; canViewReports: boolean }) {
   const [snapshot, setSnapshot] = useState(0);
   const [mapStatus, setMapStatus] = useState<MapStatus>('loading');
   const { state: marine, retry } = useMarineConditions(beach.id);
@@ -38,6 +40,7 @@ function BeachWorkspace({ beach, showSimulated, canViewReports }: { beach: Beach
     <>
       {showSimulated && <SimulatedBanner beach={beach} />}
 
+      <div className="alai-stack" hidden={section!=='monitoring'}>
       <KpiStrip beach={beach} marine={marine} showSimulated={showSimulated} />
 
       <EnvironmentStrip beach={beach} showSimulated={showSimulated} marine={marine} onRetry={retry} />
@@ -54,21 +57,27 @@ function BeachWorkspace({ beach, showSimulated, canViewReports }: { beach: Beach
           </div>
         </header>
         <div className="cc-mappad">
-          <BeachZoneMap beach={beach} includeSimulated={showSimulated} variant="authority" onStatusChange={setMapStatus} />
+          {section==='monitoring' && <BeachZoneMap beach={beach} includeSimulated={showSimulated} variant="authority" onStatusChange={setMapStatus} />}
         </div>
       </section>
 
-      <HazardRegistryPanel beach={beach} allowed={canViewReports} simulated={showSimulated} />
+      <ZonesPanel beach={beach} showSimulated={showSimulated} />
+      <div className="cc-duo">
+        <RiskLegend />
+        <DataSourcesPanel mapStatus={mapStatus} marine={marine} />
+      </div>
+      </div>
 
-      <div id="desk-incidents" tabIndex={-1}>
+      <div hidden={section!=='incidents'} id="desk-incidents" tabIndex={-1}>
         {canViewReports && !showSimulated && <FieldDesk beachId={beach.id} />}
         <HazardRegistryPanel kind="incident" beach={beach} allowed={canViewReports} simulated={showSimulated} />
       </div>
-      <div id="desk-advisories" tabIndex={-1}>
+      <div hidden={section!=='advisories'} id="desk-advisories" tabIndex={-1}>
+        <HazardRegistryPanel beach={beach} allowed={canViewReports} simulated={showSimulated} />
         {!showSimulated && <CoastPanel beachId={beach.id} manage={canViewReports} />}
         <HazardRegistryPanel kind="advisory" beach={beach} allowed={canViewReports} simulated={showSimulated} />
       </div>
-      <section id="desk-analytics" tabIndex={-1} className="cc-panel">
+      <section hidden={section!=='analytics'} id="desk-analytics" tabIndex={-1} className="cc-panel">
         <header className="cc-panel__head">
           <h2 className="cc-panel__title">Registry analytics · {beach.name}</h2>
           {canViewReports && !showSimulated && <button type="button" className="ds-btn" onClick={()=>setSnapshot(n=>n+1)}>Refresh snapshot</button>}
@@ -80,14 +89,8 @@ function BeachWorkspace({ beach, showSimulated, canViewReports }: { beach: Beach
           </> : <p>Private analytics require regional access and demo mode off.</p>}
         </div>
       </section>
-      <div className="cc-duo">
-        <ZonesPanel beach={beach} showSimulated={showSimulated} />
+      <div hidden={section!=='reports'} id="desk-reports">
         {!showSimulated && <ReportsPanel beach={beach} allowed={canViewReports} />}
-      </div>
-
-      <div className="cc-duo">
-        <RiskLegend />
-        <DataSourcesPanel mapStatus={mapStatus} marine={marine} />
       </div>
     </>
   );
@@ -97,6 +100,19 @@ export function MonitoringPage({ health, access }: { health: HealthState; access
   const { selection, chooseState, chooseBeach } = useBeachSelection();
   const [showSimulated, setShowSimulated] = useState(false);
 
+  const [section,setSection]=useState<Section>('monitoring');
+  function open(key:Section) {
+    setSection(key);
+    setShowSimulated(false);
+  }
+  useEffect(()=>{
+    const change=(event:Event)=>{
+      const key=(event as CustomEvent<Section>).detail;
+      if(Object.hasOwn(sections,key)) open(key);
+    };
+    window.addEventListener('alai-section',change);
+    return ()=>window.removeEventListener('alai-section',change);
+  },[]);
   const beach = selection.beachId ? (getBeach(selection.beachId) ?? null) : null;
   const region = getRegion(selection.stateCode);
 
@@ -127,7 +143,7 @@ export function MonitoringPage({ health, access }: { health: HealthState; access
             <span className="cc-panel__meta">All states and Union Territories can be selected</span>
           </div>
           <label className="cc-switch">
-            <input type="checkbox" role="switch" checked={showSimulated} onChange={(event) => setShowSimulated(event.target.checked)} />
+            <input type="checkbox" role="switch" checked={showSimulated} onChange={(event) => {setSection('monitoring');setShowSimulated(event.target.checked);}} />
             <span className="cc-switch__track" aria-hidden="true" />
             <span className="cc-switch__text">
               <span className="cc-switch__title">Demo data</span>
@@ -140,8 +156,8 @@ export function MonitoringPage({ health, access }: { health: HealthState; access
             variant="authority"
             stateCode={selection.stateCode}
             beachId={selection.beachId}
-            onStateChange={chooseState}
-            onBeachChange={chooseBeach}
+            onStateChange={id=>{chooseState(id);setShowSimulated(false);}}
+            onBeachChange={id=>{chooseBeach(id);setShowSimulated(false);}}
           />
           <p className="ds-hint">
             Public monitoring can show any region. Private reports and registry records are limited to your server-assigned authority regions.
@@ -149,9 +165,14 @@ export function MonitoringPage({ health, access }: { health: HealthState; access
         </div>
       </section>
 
-      {!showSimulated && <ExerciseInbox choose={chooseBeach} />}
+      <nav className="alai-nav" aria-label="Authority tools">
+        {(Object.keys(sections) as Section[]).map(key=>
+          <button key={key} aria-pressed={section===key} onClick={()=>open(key)}>{sections[key]}</button>)}
+      </nav>
+      {showSimulated && <p className="alai-demo">Simulated map · Opening another tool exits demo mode.</p>}
+      <ExerciseInbox choose={(id,track)=>{chooseBeach(id);open(track?'incidents':'monitoring');}}/>
       {beach ? (
-        <BeachWorkspace key={beach.id} beach={beach} showSimulated={showSimulated} canViewReports={authorizedBeachIds(access).includes(beach.id)} />
+        <BeachWorkspace section={section} key={beach.id} beach={beach} showSimulated={showSimulated} canViewReports={authorizedBeachIds(access).includes(beach.id)} />
       ) : (
         <div className="ds-empty" role="status">
           <p className="ds-empty__title">No beach selected</p>

@@ -17,7 +17,7 @@ const trip = {_id:new ObjectId(),beachId:'marina-chennai',stage:'active',type:'t
   updated:new Date(+now-10000),due:now,owner:'a',point:{lat:1,lng:2,at:now}} as Job;
 const endpoint='https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrstuvwxyz';
 const saved=new Set<string>();
-const write=vi.fn(), many=vi.fn(), claim=vi.fn();
+const bulkWrite=vi.fn(),write=vi.fn(), many=vi.fn(), claim=vi.fn();
 const fetchMock=vi.fn();
 const db={collection:(name:string)=>({
   find:()=>({
@@ -27,7 +27,7 @@ const db={collection:(name:string)=>({
       name==='hazard_reports'?[{_id:'report',status:'submitted',updatedAt:now,beachId:trip.beachId,description:'private text'}]:
       name==='public_notices'?[{_id:'notice',topic:'Closure',issued:now,beachId:trip.beachId}]:[]
   }),
-  findOne:async()=>null,updateOne:name==='notifications'?write:claim,updateMany:many,createIndex:vi.fn()
+  bulkWrite,findOne:async()=>null,updateOne:name==='notifications'?write:claim,updateMany:many,createIndex:vi.fn()
 })} as unknown as Db;
 const root='/api/notifications';
 async function call(url=root,method='GET',body:unknown={}){
@@ -144,4 +144,23 @@ it('claims a batch and records acceptance without recording device delivery',asy
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(claim.mock.calls[1][1].$set.state).toBe('accepted');
   expect(claim.mock.calls[1][0].revision).toBe(claim.mock.calls[0][1].$set.revision);
+});
+
+it('marks only scoped unread snapshot IDs, leaving newer arrivals and exercises alone',async()=>{
+  const [first,second]=(await call()).data.items;
+  saved.add(second.id);
+  const ids=[first.id,first.id,second.id,'0'.repeat(64)];
+  expect((await call(root,'POST',{action:'read-all',ids})).code).toBe(200);
+  expect(bulkWrite).toHaveBeenCalledWith([{updateOne:{
+    filter:{_id:first.id},update:{$setOnInsert:{acknowledged:expect.any(Date),expires:expect.any(Date)}},upsert:true
+  }}]);
+  expect(many).not.toHaveBeenCalled();
+  expect(claim).not.toHaveBeenCalled();
+});
+it('rejects malformed, oversized or signed-out bulk requests',async()=>{
+  for(const ids of [[],null,['bad'],Array(51).fill('a'.repeat(64))])
+    expect((await call(root,'POST',{action:'read-all',ids})).code).toBe(400);
+  mock.session.mockResolvedValue({status:'signed-out'});
+  expect((await call(root,'POST',{action:'read-all',ids:['a'.repeat(64)]})).code).toBe(401);
+  expect(bulkWrite).not.toHaveBeenCalled();
 });

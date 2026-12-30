@@ -1,3 +1,4 @@
+import {Skeleton} from '../../Skeleton';
 import { Review } from '../../FieldDesk';
 import type { Beach } from '../../../shared/geo/beaches';
 import { formatDateTime } from '../../tourist/format';
@@ -48,7 +49,7 @@ function AssignedReports({ beach }: { beach: Beach }) {
         <span className="cc-badge cc-badge--authority-entered">Visitor submissions</span>
       </header>
 
-      {state.kind === 'loading' && <p className="cc-panel__note">Loading…</p>}
+      {state.kind === 'loading' && <p className="cc-panel__note"><Skeleton label="Loading…"/></p>}
 
       {forbidden && (
         <div className="cc-empty" role="status">
@@ -82,8 +83,8 @@ function AssignedReports({ beach }: { beach: Beach }) {
             <li key={report.id} className="cc-row">
               <span className="cc-row__main">
                 <span className="cc-row__title">
-                  {report.category} <span className="op-tag" data-stage={report.status}>{report.status.replaceAll('-',' ')}</span>
-                  {report.verified ? ' · verified' : ' · unverified'}
+                  {report.category.replace(/[-_]/g,' ')} <span className="op-tag" data-stage={report.status}>{report.status.replaceAll('-',' ')}</span>
+                  {!report.verified && report.status!=='rejected' && ' · unverified'}
                 </span>
                 <span className="cc-row__text">{report.description}</span>
                 <span className="cc-mono">{formatDateTime(report.createdAt)}</span>

@@ -1,3 +1,4 @@
+import {Skeleton} from '../../Skeleton';
 import { useEffect, useState, type ReactNode } from 'react';
 import { DataBadge } from '../../components/ui/DataBadge';
 import { RiskIcon } from '../../components/ui/icons';
@@ -195,7 +196,7 @@ function LiveStatusBar({
     return (
       <div className="cc-livebar" role="status">
         <p>
-          <strong>Loading marine conditions…</strong>
+          <Skeleton label="Loading marine conditions"/>
           {marine.slow ? ' The API may be starting up, which can take up to a minute.' : ''}
         </p>
       </div>
@@ -306,7 +307,7 @@ export function EnvironmentStrip({
                   <span className="cc-metric__unit">{reading.unit}</span>
                 </p>
               ) : (
-                <p className="cc-metric__value cc-metric__value--empty">{empty}</p>
+                <p className="cc-metric__value cc-metric__value--empty">{marine.kind==='loading'?<Skeleton label="Loading metric"/>:empty}</p>
               )}
               <div className="cc-metric__foot">
                 <DataBadge provenance={reading ? 'live-model' : 'unavailable'} />
@@ -536,7 +537,7 @@ export function PageFooter({ health }: { health: HealthState }) {
       </p>
       <details className="cc-foot__details">
         <summary>API response details</summary>
-        {health.kind === 'loading' && <p>Checking…</p>}
+        {health.kind === 'loading' && <Skeleton label="Checking API"/>}
         {health.kind === 'error' && <p>Request failed: {health.message}</p>}
         {health.kind === 'ok' && (
           <>

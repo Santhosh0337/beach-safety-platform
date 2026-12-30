@@ -90,7 +90,7 @@ export function RolesSection() {
               <p className="bs-body-sm-text">
                 Accounts are designed to start as Tourist. An administrator assigns the other roles.
               </p>
-              <StatusChip status="IN PROGRESS" />
+              <StatusChip status="PROTOTYPE" />
             </div>
           </div>
 
@@ -115,7 +115,7 @@ export function RolesSection() {
               <p className="bs-body-sm-text bs-note">{role.note}</p>
             ) : null}
             <div className="bs-rolepanel__foot">
-              <a className="ds-btn" href={role.id==='authority'?'/dashboard':role.id==='tourist'?'/tourist':'/tourist#exercises'}>{role.id==='authority'?'Authority dashboard':role.id==='tourist'?'Visitor safety':'Open role exercises'}</a>
+              <a className="ds-btn" href={role.id==='authority'?'/dashboard':role.id==='tourist'?'/tourist':'/tourist#exercises'}>{role.id==='authority'?'Authority dashboard':role.id==='tourist'?'Visitor safety':'Open my dashboard'}</a>
             </div>
           </div>
         </div>

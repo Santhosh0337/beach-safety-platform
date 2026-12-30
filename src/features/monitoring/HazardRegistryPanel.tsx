@@ -1,3 +1,4 @@
+import {Skeleton} from '../../Skeleton';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { Review } from '../../FieldDesk';
@@ -98,7 +99,7 @@ function Registry({ beach, kind }: { beach: Beach; kind: Kind }) {
       <div className="cc-hazard-body">
         {kind==='hazard'&&<p className="ds-hint">Private records do not trigger dispatch, public alerts or changes to visitor risk ratings. An empty registry does not mean a beach is safe.</p>}
         {notice && <p role={notice.error ? 'alert' : 'status'} className={notice.error ? 'cc-hazard-error' : 'cc-hazard-notice'}>{notice.text}</p>}
-        {state.kind === 'loading' && <p role="status">Loading registry…</p>}
+        {state.kind === 'loading' && <p role="status"><Skeleton label="Loading registry…"/></p>}
         {state.kind === 'error' && <p role="alert">Registry unavailable: {state.message}. Refresh to try again.</p>}
         {available && showForm && (
           <form className="cc-hazard-form" onSubmit={create}>

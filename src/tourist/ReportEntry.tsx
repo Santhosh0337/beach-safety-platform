@@ -64,6 +64,8 @@ export function ReportEntry({ beachId, beachName }: { beachId: string; beachName
       } | null;
       if (response.ok && body?.report) {
         setState({ kind: 'success', status: body.report.status ?? 'submitted' });
+        window.dispatchEvent(new Event('alai-desk'));
+        window.dispatchEvent(new Event('alai-inbox'));
         setCategory('');
         setDescription('');
         return;
@@ -74,7 +76,7 @@ export function ReportEntry({ beachId, beachName }: { beachId: string; beachName
         fields: body?.fields ?? {},
       });
     } catch {
-      setState({ kind: 'error', message: 'The report could not be sent, so it was NOT recorded. Please try again.', fields: {} });
+      setState({ kind: 'error', message: 'Delivery could not be confirmed. Check My requests before submitting again.', fields: {} });
     }
   };
 
@@ -147,7 +149,7 @@ export function ReportEntry({ beachId, beachName }: { beachId: string; beachName
             <div className="vs-result vs-result--ok" role="status">
               <p className="vs-result__title">Recorded by this prototype</p>
               <p>
-                Your report was recorded with status “{state.status}”. It is unverified and has not been reviewed by any
+                Your report was recorded with status “{state.status.replace(/[-_]/g,' ')}”. It is unverified and has not been reviewed by any
                 authority. It was not forwarded to emergency services.
               </p>
             </div>

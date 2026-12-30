@@ -1,3 +1,5 @@
+import {Skeleton} from './Skeleton';
+import {formatDateTime as date} from './tourist/format';
 import { useAuth, SignInButton } from '@clerk/react';
 import { useState, type FormEvent } from 'react';
 import { landmarks, observations, type Desk } from '../shared/field';
@@ -7,9 +9,9 @@ import './styles/operations.css';
 import { Notifications } from './Notifications';
 import { useWrite } from './useWrite';
 
-const date=(value:string)=>new Date(value).toLocaleString('en-IN');
 
-const title=(s:string)=>s.charAt(0).toUpperCase()+s.slice(1).replaceAll('-',' ');
+
+const title=(s:string)=>s==='sos'?'SOS':s.charAt(0).toUpperCase()+s.slice(1).replace(/[-_]/g,' ');
 type Guard={id:string;label:string};
 function Roster({guards}:{guards:Guard[]}){
   const [query,setQuery]=useState('');
@@ -35,7 +37,7 @@ function Picker({path,onAssign,busy,reassign}:AssignmentProps){
     e.preventDefault();
     onAssign(String(new FormData(e.currentTarget).get('guardId')));
   }}>
-    {state.kind==='loading'?<span role="status">Loading roster…</span>:state.kind==='error'?
+    {state.kind==='loading'?<Skeleton label="Loading roster"/>:state.kind==='error'?
       <span role="alert">{state.message}</span>:state.data.length?
       <><Roster guards={state.data}/><button className="ds-btn ds-btn--primary" disabled={busy}>{reassign?'Reassign':'Assign'}</button></>:
       <span>No registered lifeguards.</span>}
@@ -61,19 +63,20 @@ export function Review({kind,id,status,reload}:{kind:'report'|'advisory';id:stri
   </div>;
 }
 
-export function FieldDesk({beachId}:{beachId:string}){
+type DeskProps={beachId:string;mode?:'create'|'active'|'history'|'all';onCreated?:()=>void};
+export function FieldDesk({beachId,...props}:DeskProps){
   const {isSignedIn,sessionId,isLoaded}=useAuth();
   if(!isLoaded) return null;
-  return isSignedIn ? <Session key={sessionId+beachId} beachId={beachId}/> : <SignInButton mode="modal"><button className="ds-btn">Sign in for report tracking and role exercises</button></SignInButton>;
+  return isSignedIn ? <Session key={sessionId+beachId} {...props} beachId={beachId}/> : <SignInButton mode="modal"><button className="ds-btn">Sign in for report tracking and role exercises</button></SignInButton>;
 }
-function Session({beachId}:{beachId:string}){
+function Session({beachId,mode='all',onCreated}:DeskProps){
   const path='/api/field?beachId='+encodeURIComponent(beachId);
   const {state,reload}=useResource<Desk>(path,true);
   const {send,message,busy,clear,failed}=useWrite();
   const [locationError,setError]=useState('');
   async function save(body:unknown,method='POST'){
     setError('');
-    if(await send(path,body,method)) {window.dispatchEvent(new Event('alai-inbox'));reload();}
+    if(await send(path,body,method)) {window.dispatchEvent(new Event('alai-inbox'));reload();if(method==='POST') onCreated?.();}
   }
   function create(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
@@ -82,15 +85,19 @@ function Session({beachId}:{beachId:string}){
     void save({...b,simulated:true});
   }
   const data=state.kind==='ok'?state.data:null;
+  const rows=(data?.rows??[]).filter(row=>mode!=='active'||!['resolved','closed','returned'].includes(row.stage));
+  const heading=mode==='create'?(data?.role==='fisherman'?'Register a fishing trip':'SOS & missing person'):
+    mode==='history'?(data?.role==='fisherman'?'Trip history':'Case history'):data?.role==='lifeguard'?'Response & observations':
+    data?.role==='fisherman'?'Active trips':data?.role==='tourist'?'My requests':'Incident exercises';
   return <section className="cc-panel cc-hazard-body alai-field">
-    <div className="op-head"><h2>Case and trip exercises {data&&<span className="op-tag">{title(data.role)}</span>}</h2>
+    <div className="op-head"><h2>{heading} {data&&<span className="op-tag">{title(data.role)}</span>}</h2>
       <button className="ds-btn" disabled={busy||state.kind==='loading'} onClick={()=>{clear();setError('');reload();}}>Refresh status</button></div>
     <p><strong>Simulation only.</strong> Use fictional scenarios only. No dispatch. Records expire after 30 days.</p>
-    {state.kind==='error'?<p role="alert">{state.message} Refresh to retry.</p>:state.kind==='loading'?<p role="status">Loading…</p>:
+    {state.kind==='error'?<p role="alert">{state.message} Refresh to retry.</p>:state.kind==='loading'?<Skeleton label="Loading exercises"/>:
       (locationError||message)&&<p role={failed||locationError?'alert':'status'}>{locationError||message}</p>}
     {data && <>
       {data.role==='fisherman' && <p>Fishing suitability is unassessed. Check the forecast and restrictions separately. Trip status updates every 30 seconds while open.</p>}
-      {['tourist','fisherman'].includes(data.role)&&<form onSubmit={create}>
+      {['tourist','fisherman'].includes(data.role)&&<form hidden={mode!=='create' && !!onCreated} onSubmit={create}>
         {data.role==='tourist'?<>
           <label>Practice scenario<select className="ds-input" name="type"><option value="sos">SOS exercise</option><option value="missing">Missing-person exercise</option></select></label>
           <label>Last known area<select name="landmark" className="ds-input">{landmarks.map(l=><option key={l}>{l}</option>)}</select></label>
@@ -99,21 +106,23 @@ function Session({beachId}:{beachId:string}){
           <label>Departure (local time)<input className="ds-input" name="departure" type="datetime-local" required/></label>
           <label>Expected return within seven days<input className="ds-input" name="due" type="datetime-local" required/></label>
         </>}
-        <button className="ds-btn ds-btn--primary" disabled={busy}>Register simulation</button>
+        <button className="ds-btn ds-btn--primary" disabled={busy}>{data.role==='tourist'?'Start simulation':'Register simulated trip'}</button>
       </form>}
+      <div className="alai-history" hidden={mode==='create'}>
       {(data.role==='tourist'||data.reports.length>0)&&<h3>My submitted reports</h3>}
       {data.role==='tourist'&&!data.reports.length&&<p>No submissions here.</p>}
-      {data.reports.map((r,i)=><p key={i}>{date(r.createdAt)} · {r.category} · <span className="op-tag">{title(r.status)}</span></p>)}
-      <h3>{data.role==='lifeguard'?'Assigned exercises':'Exercise history'} · {data.rows.length}</h3>
+      {data.reports.map((r,i)=><p key={i}>{date(r.createdAt)} · {title(r.category)} · <span className="op-tag">{title(r.status)}</span></p>)}
+      <h3>{mode==='active'?'Open at this beach':'Exercise history'} · {rows.length}</h3>
+      {!rows.length && <p>No matching exercises at this beach. Check open exercises across beaches.</p>}
       {data.truncated&&<p>Latest 100 exercises and 50 reports only.</p>}
-      {data.rows.map(row=><article id={'exercise-'+row.id} tabIndex={-1} className="cc-hazard-record" key={row.id} data-late={row.overdue}>
+      {rows.map(row=><article id={'exercise-'+row.id} tabIndex={-1} className="cc-hazard-record" key={row.id} data-late={row.overdue}>
         <h3>{row.type==='sos'?'SOS':row.type==='missing'?'Missing person':'Fishing trip'} <span className="op-tag" data-stage={row.stage}>{title(row.stage)}</span>
           {!['returned','resolved','closed'].includes(row.stage)&&row.priority==='Urgent'&&<span className="op-tag urgent">Urgent</span>}</h3>
         {row.overdue&&<strong role="alert">Overdue · Return unconfirmed since {date(row.due!)}. Simulation only.</strong>}
         <p>{row.landmark} · {date(row.updated)} · #{row.id.slice(-6)}</p>
         {row.departure&&row.due&&<p>{date(row.departure)} – {date(row.due)}</p>}
         {row.point&&<p>Shared approximate position {row.point.lat}, {row.point.lng} · {date(row.point.at)}</p>}
-        <details><summary>History</summary>{row.history.map((h,i)=><p key={i}>{date(h.at)} · {h.action} {h.observation}</p>)}</details>
+        <details><summary>History</summary>{row.history.map((h,i)=><p key={i}>{date(h.at)} · {title(h.action)} {h.observation}</p>)}</details>
         {!!row.actions.length&&<div className="op-actions">{row.actions.map(action=>{
           const body={action,id:row.id,version:row.version};
           if(action==='assign') return <Assign key={row.version} path={path} busy={busy} reassign={row.stage!=='submitted'}
@@ -131,27 +140,29 @@ function Session({beachId}:{beachId:string}){
           </form>;
         })}</div>}
       </article>)}
+      </div>
     </>}
   </section>;
 }
 
-export function ExerciseInbox({choose}:{choose:(id:string)=>void}){
+type InboxProps={choose:(id:string,track?:boolean,history?:boolean)=>void;priority?:boolean};
+export function ExerciseInbox({choose,priority}:InboxProps){
   const {sessionId,isSignedIn}=useAuth();
-  return isSignedIn?<><Notifications key={'updates-'+sessionId} choose={choose}/><Inbox key={sessionId} choose={choose}/></>:null;
+  return isSignedIn?<><Notifications priority={priority} key={'updates-'+sessionId} choose={choose}/><Inbox key={sessionId} choose={choose}/></>:null;
 }
-function Inbox({choose}:{choose:(id:string)=>void}){
+function Inbox({choose}:InboxProps){
   const {state,reload}=useResource<{role:string;items:{beachId:string;type:string;stage:string;updated:string}[];truncated:boolean}>('/api/field?inbox=1',true);
   const data=state.kind==='ok'?state.data:null;
   const late=data?.items.filter(i=>i.stage==='overdue').length;
   return <details className="cc-panel cc-hazard-body alai-field">
     <summary>Open exercises across beaches {data && '· '+data.items.length+(data.truncated?'+':'')}
       {!!late&&<span className="op-tag urgent" role="alert">{late} overdue</span>}
-      {state.kind==='error'?' · Unavailable — expand to retry':state.kind==='loading'?' · Loading…':''}</summary>
+      {state.kind==='error'?' · Unavailable — expand to retry':state.kind==='loading'?<Skeleton label="Loading inbox"/>:''}</summary>
     <button type="button" className="ds-btn" disabled={state.kind==='loading'} onClick={()=>{reload();window.dispatchEvent(new Event('alai-desk'));}}>Refresh inbox</button>
     {state.kind==='error'&&<p role="alert">{state.message}</p>}
     <p>Simulation only. Select a beach to open its records. Updates every 30 seconds while open.</p>
     {data?.items.map((item,index)=><button className="ds-btn" key={index} onClick={()=>{
-      choose(item.beachId);
+      choose(item.beachId,true);
       window.requestAnimationFrame(()=> (document.getElementById('exercises')??document.getElementById('desk-incidents'))?.scrollIntoView());
     }}>{getBeach(item.beachId)?.name} · {title(item.type)} · <span className={'op-tag '+(item.stage==='overdue'?'urgent':'')}>{title(item.stage)}</span> · {date(item.updated)}</button>)}
   </details>;
