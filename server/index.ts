@@ -13,6 +13,9 @@ import marineHandler from '../api/marine';
 import riskHandler from '../api/risk';
 import adminRolesHandler from '../api/admin/roles';
 import reportsHandler from '../api/reports';
+import notificationsHandler from '../api/notifications';
+import { runUpdates } from './push';
+import { getDb as updatesDb } from './db/mongodb';
 import fieldHandler from '../api/field';
 import assistHandler from '../api/assist';
 import coastHandler from '../api/coast';
@@ -68,6 +71,8 @@ function adaptVercelHandler(
 }
 
 app.all('/api/health', adaptVercelHandler(healthHandler));
+app.all('/api/notifications', adaptVercelHandler(notificationsHandler));
+app.all('/api/notifications/:notificationId/acknowledge', adaptVercelHandler(notificationsHandler));
 app.all('/api/field', adaptVercelHandler(fieldHandler));
 app.all('/api/assist', adaptVercelHandler(assistHandler));
 app.all('/api/coast', adaptVercelHandler(coastHandler));
@@ -107,5 +112,13 @@ app.use(
 const port = Number(process.env.PORT) || 3000;
 
 app.listen(port, '0.0.0.0', () => {
+  if (process.env.ALAI_UPDATES_WORKER !== 'off') {
+    const tick = async () => {
+      try { await runUpdates(await updatesDb()); }
+      catch { console.warn('Update check failed. Retrying in one minute.'); }
+      finally { setTimeout(tick, 60_000).unref(); }
+    };
+    void tick();
+  }
   console.log(`Beach Safety API listening on port ${port}`);
 });

@@ -4,6 +4,7 @@ import { landmarks, observations, type Desk } from '../shared/field';
 import { useResource } from './tourist/useResource';
 import { getBeach } from '../shared/geo/beaches';
 import './styles/operations.css';
+import { Notifications } from './Notifications';
 import { useWrite } from './useWrite';
 
 const date=(value:string)=>new Date(value).toLocaleString('en-IN');
@@ -105,7 +106,7 @@ function Session({beachId}:{beachId:string}){
       {data.reports.map((r,i)=><p key={i}>{date(r.createdAt)} · {r.category} · <span className="op-tag">{title(r.status)}</span></p>)}
       <h3>{data.role==='lifeguard'?'Assigned exercises':'Exercise history'} · {data.rows.length}</h3>
       {data.truncated&&<p>Latest 100 exercises and 50 reports only.</p>}
-      {data.rows.map(row=><article className="cc-hazard-record" key={row.id} data-late={row.overdue}>
+      {data.rows.map(row=><article id={'exercise-'+row.id} tabIndex={-1} className="cc-hazard-record" key={row.id} data-late={row.overdue}>
         <h3>{row.type==='sos'?'SOS':row.type==='missing'?'Missing person':'Fishing trip'} <span className="op-tag" data-stage={row.stage}>{title(row.stage)}</span>
           {!['returned','resolved','closed'].includes(row.stage)&&row.priority==='Urgent'&&<span className="op-tag urgent">Urgent</span>}</h3>
         {row.overdue&&<strong role="alert">Overdue · Return unconfirmed since {date(row.due!)}. Simulation only.</strong>}
@@ -136,7 +137,7 @@ function Session({beachId}:{beachId:string}){
 
 export function ExerciseInbox({choose}:{choose:(id:string)=>void}){
   const {sessionId,isSignedIn}=useAuth();
-  return isSignedIn?<Inbox key={sessionId} choose={choose}/>:null;
+  return isSignedIn?<><Notifications key={'updates-'+sessionId} choose={choose}/><Inbox key={sessionId} choose={choose}/></>:null;
 }
 function Inbox({choose}:{choose:(id:string)=>void}){
   const {state,reload}=useResource<{role:string;items:{beachId:string;type:string;stage:string;updated:string}[];truncated:boolean}>('/api/field?inbox=1',true);

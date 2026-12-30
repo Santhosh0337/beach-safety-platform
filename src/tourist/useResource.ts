@@ -16,7 +16,7 @@ export function useResource<T>(path: string, authenticated: boolean) {
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
-    const inbox = path === '/api/field?inbox=1';
+    const inbox = path === '/api/notifications' || path === '/api/field?inbox=1';
     const desk = path.startsWith('/api/field?beachId=') && !path.includes('roster');
     if (!desk && !inbox && !path.startsWith('/api/risk?')) return;
     const eventName = desk ? 'alai-desk' : inbox ? 'alai-inbox' : 'alai-risk';
@@ -40,7 +40,7 @@ export function useResource<T>(path: string, authenticated: boolean) {
 
     async function load() {
       // Field panels are keyed by session and beach. Keep forms mounted during polling.
-      const polling=path.startsWith('/api/field?') && !path.includes('roster');
+      const polling=path==='/api/notifications' || (path.startsWith('/api/field?') && !path.includes('roster'));
       setState(old=>polling && old.kind==='ok' ? old : {kind:'loading'});
 
       try {

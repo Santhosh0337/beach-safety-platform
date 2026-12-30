@@ -1,3 +1,4 @@
+import { AccountRole } from '../ui/AccountRole';
 import { useEffect, useState } from 'react';
 import { Show, SignInButton, SignUpButton, UserButton } from '@clerk/react';
 import type { HealthState } from '../../hooks/useApiHealth';
@@ -106,7 +107,7 @@ export function TopBar({ health, accessGate = false }: { health: HealthState; ac
           </Show>}
 
           <Show when="signed-in">
-            <span className="cc-auth__note">Signed in</span>
+            <AccountRole />
             <UserButton />
           </Show>
         </div>

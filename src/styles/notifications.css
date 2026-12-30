@@ -1,0 +1,18 @@
+.alai-updates { margin-block-end: .8rem; overflow-wrap: anywhere; }
+.alai-updates summary { cursor: pointer; }
+.alai-updates .update-list { max-height: min(55vh, 36rem); overflow: auto; }
+.update-list > div { border-top: 1px solid var(--ds-border); padding: .9rem .35rem; }
+.update-list time { display: block; font-size: .87rem; margin-top: .35rem; }
+.update-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.alai-updates .op-tag { white-space: normal; }
+@media (max-width: 540px) {
+  .update-buttons { width: 100%; }
+  .update-buttons button { flex: 1 1 8rem; }
+  .update-list strong { display: block; margin-bottom: .4rem; }
+}
+.alai-field article[id^="exercise-"] { scroll-margin-top: clamp(9rem, 24vh, 16rem); }
+.alai-field article[id^="exercise-"]:focus {
+  outline: 3px solid var(--ds-link);
+  outline-offset: -3px;
+}
+.update-list .update-buttons { min-width: 0; max-width: 100%; }

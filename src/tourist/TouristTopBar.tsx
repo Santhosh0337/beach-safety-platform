@@ -1,3 +1,4 @@
+import { AccountRole } from '../components/ui/AccountRole';
 import { Show, SignInButton, SignUpButton, UserButton } from '@clerk/react';
 import { LogoMark } from '../components/ui/icons';
 import { ThemeSelector } from '../components/ui/ThemeSelector';
@@ -40,6 +41,7 @@ export function TouristTopBar() {
               </SignUpButton>
             </Show>
             <Show when="signed-in">
+              <AccountRole />
               <UserButton />
             </Show>
           </div>
