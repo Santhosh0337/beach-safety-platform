@@ -17,17 +17,11 @@ export function Hero() {
           Alai is a coastal safety intelligence prototype for visitors and coastal authorities across
           India: modelled sea conditions, beach-zone information and hazard reports, explained in plain terms.
         </p>
-        <div className="bs-actions">
-          <a className="bs-btn bs-btn--primary" href="/tourist#beaches">
-            Explore beaches
-          </a>
-          <a className="bs-btn bs-btn--secondary" href="#platform">
-            Explore platform
-          </a>
-          <a className="bs-btn bs-btn--secondary" href="#roles">
-            View roles
-          </a>
-        </div>
+        <nav className="bs-actions" aria-label="Explore Alai">
+          <a className="bs-btn bs-btn--primary" href="/tourist#beaches">Explore beaches</a>
+          <a className="bs-btn bs-btn--secondary" href="#platform">Explore platform</a>
+          <a className="bs-btn bs-btn--secondary" href="#roles">View roles</a>
+        </nav>
       </div>
 
     </section>

@@ -7,7 +7,7 @@ export const workspaces: Record<UserRole,Workspace> = {
     ['conditions','Beach conditions'],['map','Safety map'],['info','Local notices'],
     ['help','Report a hazard'],['exercises','My requests'],['create','SOS simulation']
   ]},
-  fisherman: {title:'Fishing dashboard',links:[
+  fisherman: {title:'Fisherman dashboard',links:[
     ['exercises','Active trip & return'],['create','Register trip'],['conditions','Fishing conditions'],
     ['info','Restrictions & wind'],['history','Trip history'],['map','Safety map'],['help','Report a hazard']
   ]},

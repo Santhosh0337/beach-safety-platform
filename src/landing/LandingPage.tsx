@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
 import './landing.css';
 import { SECTION_IDS } from './content';
 import { Footer } from './Footer';
@@ -9,11 +8,6 @@ import { PlatformSection } from './PlatformSection';
 import { RiskSection } from './RiskSection';
 import { RolesSection } from './RolesSection';
 import { StatusSection } from './StatusSection';
-
-export type LandingPageProps = {
-  /** Sign-in / sign-up / user controls, rendered in the navigation. */
-  authSlot?: ReactNode;
-};
 
 /** Tracks which section is under the middle of the viewport, for the active nav link. */
 function useActiveSection(ids: readonly string[]): string | null {
@@ -38,7 +32,7 @@ function useActiveSection(ids: readonly string[]): string | null {
   return active;
 }
 
-export default function LandingPage({ authSlot }: LandingPageProps) {
+export default function LandingPage() {
   const activeId = useActiveSection(SECTION_IDS);
   useEffect(()=>{
     const id=window.location.hash.slice(1);
@@ -50,7 +44,7 @@ export default function LandingPage({ authSlot }: LandingPageProps) {
       <a className="bs-skip" href="#main">
         Skip to content
       </a>
-      <Nav authSlot={authSlot} activeId={activeId} />
+      <Nav activeId={activeId} />
       <main id="main">
         <Hero />
         <PlatformSection />

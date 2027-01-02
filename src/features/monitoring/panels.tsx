@@ -13,19 +13,13 @@ import type { HealthState } from '../../hooks/useApiHealth';
 import type { MarineApiResponse, MarineState } from '../../types/marine';
 import type { Beach, MapStatus, MetricId, RiskLevel } from '../../types/monitoring';
 
-const RISK_LABELS: Record<RiskLevel, string> = {
-  red: 'Critical',
-  orange: 'Elevated',
-  yellow: 'Moderate',
-  green: 'Low risk',
-  gray: 'Unknown',
-};
+const RISK_LABELS: Record<RiskLevel, string> = ZONE_LEVEL_LABEL;
 
 const LEGEND: readonly { level: RiskLevel; meaning: string }[] = [
   { level: 'red', meaning: 'Official closure, verified critical hazard or critical override.' },
   { level: 'orange', meaning: 'Elevated risk indicated by an assessment.' },
-  { level: 'yellow', meaning: 'Moderate risk indicated by an assessment.' },
-  { level: 'green', meaning: 'Low risk indicated, only with fresh, complete evidence and no overrides.' },
+  { level: 'yellow', meaning: 'Caution indicated by an assessment.' },
+  { level: 'green', meaning: 'Lower assessed risk, only with fresh, complete evidence and no overrides.' },
   { level: 'gray', meaning: 'Unknown, stale or insufficient evidence. Not an indication of safety.' },
 ];
 

@@ -101,7 +101,12 @@ export function RolesSection() {
             aria-labelledby={`${baseId}-tab-${role.id}`}
             className="bs-card bs-rolepanel"
           >
-            <p className="bs-label bs-muted">{role.label.toUpperCase()}</p>
+            <div className="bs-role-action">
+              <p className="bs-label bs-muted">{role.label.toUpperCase()}</p>
+              <a className="bs-btn bs-btn--primary" href={role.id==='authority'?'/dashboard':'/'+role.id}>
+                {role.id==='tourist'?'Visitor safety':`Open ${role.label} dashboard`}
+              </a>
+            </div>
             <h3 className="bs-h-md">{role.title}</h3>
             <p className="bs-body-md bs-muted">{role.summary}</p>
             <ul className="bs-checklist bs-list-reset">
@@ -114,9 +119,7 @@ export function RolesSection() {
             {role.note ? (
               <p className="bs-body-sm-text bs-note">{role.note}</p>
             ) : null}
-            <div className="bs-rolepanel__foot">
-              <a className="ds-btn" href={role.id==='authority'?'/dashboard':role.id==='tourist'?'/tourist':'/tourist#exercises'}>{role.id==='authority'?'Authority dashboard':role.id==='tourist'?'Visitor safety':'Open my dashboard'}</a>
-            </div>
+
           </div>
         </div>
       </div>

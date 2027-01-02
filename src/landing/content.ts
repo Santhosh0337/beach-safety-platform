@@ -1,3 +1,4 @@
+import {riskLabels} from '../../shared/riskLabels';
 export type DevStatus = 'PROTOTYPE' | 'PLANNED';
 
 export const SECTION_IDS = ['platform', 'roles', 'risk', 'status'] as const;
@@ -123,7 +124,7 @@ export const RISK_STATES: readonly RiskState[] = [
   {
     id: 'green',
     label: 'Green',
-    tag: 'LOWER',
+    tag: riskLabels.green.toUpperCase(),
     color: '#55A630',
     meaning:
       'Lower assessed risk under the configured rules. It is never a guarantee that the water is safe.',
@@ -131,29 +132,29 @@ export const RISK_STATES: readonly RiskState[] = [
   {
     id: 'yellow',
     label: 'Yellow',
-    tag: 'CAUTION',
+    tag: riskLabels.yellow.toUpperCase(),
     color: '#F9C74F',
     meaning: 'Caution is warranted. Conditions may change quickly, so check the reasons shown.',
   },
   {
     id: 'orange',
     label: 'Orange',
-    tag: 'HIGH',
+    tag: riskLabels.orange.toUpperCase(),
     color: '#F9844A',
-    meaning: 'High assessed risk. Avoid entering the water unless official guidance says otherwise.',
+    meaning: 'Elevated risk. Avoid entering the water unless official guidance says otherwise.',
   },
   {
     id: 'red',
     label: 'Red',
-    tag: 'VERY HIGH',
+    tag: riskLabels.red.toUpperCase(),
     color: '#E63946',
     meaning:
-      'Very high assessed risk, or an applicable critical official warning. A low score can never override a valid warning.',
+      'High risk, or an applicable critical official warning. A low score can never override a valid warning.',
   },
   {
     id: 'gray',
     label: 'Gray',
-    tag: 'UNKNOWN',
+    tag: riskLabels.gray.toUpperCase(),
     color: '#8B9098',
     meaning:
       'Unknown, stale or insufficient data. Missing information is never shown as safe, and never as dangerous either.',

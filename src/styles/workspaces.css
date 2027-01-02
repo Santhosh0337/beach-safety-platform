@@ -64,3 +64,12 @@
   .vs .alai-nav button:not(.alai-sos) svg {display:none}
   .vs .vs-auth,.cc-shell .cc-auth {flex-wrap:wrap}
 }
+
+.vs .alai-access {
+  max-width: 38rem;
+  margin: clamp(2rem, 10vh, 7rem) auto;
+  line-height: 1.6;
+}
+.alai-access > strong { color: var(--vs-link); }
+.alai-access .vs-h2 { margin-block: .6rem; }
+.alai-access .alai-nav { margin: 1.5rem 0 0; }

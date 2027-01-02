@@ -13,7 +13,7 @@ export function TouristTopBar({role}:{role?:UserRole}) {
             <LogoMark />
             <span className="vs-brand__text">
               <span className="vs-brand__name">Alai</span>
-              <span className="vs-brand__sub">Visitor safety · India</span>
+              <span className="vs-brand__sub">{role==='fisherman'?'Fishing':role==='lifeguard'?'Lifeguard':role==='authority'?'Authority':'Visitor safety'} · India</span>
             </span>
           </a>
           <span className="vs-tag">Prototype</span>

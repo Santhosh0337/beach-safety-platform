@@ -2,7 +2,7 @@ import {Skeleton} from '../../Skeleton';
 import { useMemo, useState } from 'react';
 import type { Beach } from '../../../shared/geo/beaches';
 import { buildBeachMapModel, type LiveEvidence } from '../../../shared/geo/mapModel';
-import { NO_ZONE_DATA_MESSAGE, displayLevel } from '../../../shared/geo/zones';
+import { NO_ZONE_DATA_MESSAGE, displayLevel, ZONE_LEVEL_LABEL } from '../../../shared/geo/zones';
 import { liveEvidenceForBeach, mapPresentation } from './mapPresentation';
 import { SIMULATED_INCIDENTS } from '../../data/demo';
 import type { RiskResponse } from '../../tourist/types';
@@ -87,7 +87,7 @@ export function BeachZoneMap({
             {!includeSimulated && live && (
               <>
                 <br />
-                Beach-wide assessment (no mapped zone): {live.level === 'red' ? 'High risk' : live.level === 'orange' ? 'Elevated' : live.level === 'yellow' ? 'Caution' : live.level === 'green' && !live.authorityEntered && live.reasons.some(reason => reason.trim()) && live.modelTime && Number.isFinite(Date.parse(live.modelTime)) ? 'Lower assessed risk' : 'Unassessed'}.{' '}
+                Beach-wide assessment (no mapped zone): {live.level !== 'green' || ( !live.authorityEntered && live.reasons.some(reason => reason.trim()) && live.modelTime && Number.isFinite(Date.parse(live.modelTime))) ? ZONE_LEVEL_LABEL[live.level] : ZONE_LEVEL_LABEL.gray}.{' '}
                 Source: {live.authorityEntered ? 'confirmed record' : risk.kind === 'error' ? 'forecast unavailable' : 'modelled marine forecast'}. {live.reasons.join(' ')}
                 {live.modelTime ? ` Forecast valid at ${live.modelTime}.` : ''} This is not a zone-level safety assessment.
               </>

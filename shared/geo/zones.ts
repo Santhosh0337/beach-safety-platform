@@ -1,3 +1,4 @@
+import {riskLabels} from '../riskLabels.js';
 import { BEACHES, getBeach } from './beaches.js';
 import { getMapAnchor } from './mapAnchors.js';
 import { distanceKm, seawardBearing } from './coast.js';
@@ -87,13 +88,7 @@ export interface BeachZone {
   active: boolean;
 }
 
-export const ZONE_LEVEL_LABEL: Record<ZoneLevel, string> = {
-  green: 'Lower assessed risk',
-  yellow: 'Caution',
-  orange: 'Elevated risk',
-  red: 'High-risk zone',
-  gray: 'Unknown / unassessed',
-};
+export const ZONE_LEVEL_LABEL: Record<ZoneLevel, string> = riskLabels;
 
 export const ZONE_LEVEL_MEANING: Record<ZoneLevel, string> = {
   green:

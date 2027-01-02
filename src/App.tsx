@@ -54,6 +54,8 @@ export default function App() {
       if (
         nextPath !== '/' &&
         nextPath !== '/dashboard' &&
+        nextPath !== '/fisherman' &&
+        nextPath !== '/lifeguard' &&
         nextPath !== '/tourist'
       ) {
         return;
@@ -90,6 +92,8 @@ export default function App() {
 
   useEffect(() => {
     document.title =
+      path === '/fisherman' ? 'Fisherman dashboard · Alai' :
+      path === '/lifeguard' ? 'Lifeguard dashboard · Alai' :
       path === '/dashboard'
         ? 'Authority dashboard · Alai'
         : path === '/tourist'
@@ -97,26 +101,15 @@ export default function App() {
           : 'Alai · Coastal Safety Intelligence';
   }, [path]);
 
-  if (path === '/tourist') {
-    return <Suspense fallback={<Skeleton label="Opening beach dashboard"/>}><TouristPage /></Suspense>;
+  const requested = path === '/fisherman' ? 'fisherman' : path === '/lifeguard' ? 'lifeguard' : undefined;
+  if (requested || path === '/tourist') {
+    return <Suspense fallback={<Skeleton label="Opening beach dashboard"/>}><TouristPage key={path} requested={requested} /></Suspense>;
   }
 
   if (path !== '/dashboard') {
     return (
       <Suspense fallback={<Skeleton label="Opening Alai"/>}>
-      <LandingPage
-        authSlot={
-          <>
-            <a className="bs-btn bs-btn--secondary" href="/tourist">
-              Visitor Safety
-            </a>
-
-            <a className="bs-btn bs-btn--secondary" href="/dashboard">
-              Authority dashboard
-            </a>
-          </>
-        }
-      />
+        <LandingPage />
       </Suspense>
     );
   }

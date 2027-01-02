@@ -12,7 +12,10 @@ initTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ClerkProvider publishableKey={CLERK_PUBLISHABLE_KEY}>
+    <ClerkProvider publishableKey={CLERK_PUBLISHABLE_KEY} localization={{
+      signIn: { start: { title: 'Sign in to Alai', titleCombined: 'Sign in to Alai' } },
+      signUp: { start: { title: 'Create your Alai account', titleCombined: 'Create your Alai account' } },
+    }}>
       <App />
     </ClerkProvider>
   </StrictMode>,

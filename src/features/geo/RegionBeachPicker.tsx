@@ -185,7 +185,7 @@ export function RegionBeachPicker({
           <div className="ds-picker__tools">
             <div className="ds-picker__search">
               <label className="ds-picker__label" htmlFor={`${inputId}-beach`}>
-                Beaches in {region?.name} ({stateBeaches.length})
+                Beaches in {region?.name} <span aria-live="polite">({verifiedOnly || needle ? `Showing ${shown.length} of ${stateBeaches.length}` : stateBeaches.length})</span>
               </label>
               <input
                 id={`${inputId}-beach`}

@@ -67,7 +67,9 @@ type DeskProps={beachId:string;mode?:'create'|'active'|'history'|'all';onCreated
 export function FieldDesk({beachId,...props}:DeskProps){
   const {isSignedIn,sessionId,isLoaded}=useAuth();
   if(!isLoaded) return null;
-  return isSignedIn ? <Session key={sessionId+beachId} {...props} beachId={beachId}/> : <SignInButton mode="modal"><button className="ds-btn">Sign in for report tracking and role exercises</button></SignInButton>;
+  return isSignedIn ? <Session key={sessionId+beachId} {...props} beachId={beachId}/> : <SignInButton mode="modal" forceRedirectUrl={props.mode==='create'?'/tourist#create':'/tourist#exercises'}>
+    <button className="ds-btn">{props.mode==='create'?'Sign in to practise an SOS simulation':'Sign in to track your requests and reports'}</button>
+  </SignInButton>;
 }
 function Session({beachId,mode='all',onCreated}:DeskProps){
   const path='/api/field?beachId='+encodeURIComponent(beachId);

@@ -1,5 +1,6 @@
 import { InboxSignIn } from './InboxSignIn';
 const ExerciseInbox=lazy(()=>import('../FieldDesk').then(m=>({default:m.ExerciseInbox})));
+import {RoleAccess,type StaffRole} from './RoleAccess';
 import {useAuth} from '@clerk/react';
 import {isUserRole,type UserProfile,type UserRole} from '../../shared/access';
 import {useResource} from './useResource';
@@ -16,16 +17,20 @@ import { TouristTopBar } from './TouristTopBar';
 import { VisitorIcon } from './visitorIcons';
 import './visitor.css';
 
-export function TouristPage() {
-  const {isSignedIn,userId,sessionId}=useAuth();
-  return isSignedIn && userId ? <Profile key={sessionId ?? userId} user={userId}/> : <Workspace/>;
+export function TouristPage({requested}:{requested?:StaffRole} = {}) {
+  const {isLoaded,isSignedIn,userId,sessionId}=useAuth();
+  if (requested && !isLoaded) return <Skeleton label="Checking dashboard access"/>;
+  if (isSignedIn && userId) return <Profile key={sessionId ?? userId} user={userId} requested={requested}/>;
+  return requested ? <RoleAccess requested={requested}/> : <Workspace/>;
 }
 
-function Profile({user}:{user:string}) {
+function Profile({user,requested}:{user:string;requested?:StaffRole}) {
   const {state,reload}=useResource<UserProfile>('/api/me',true);
   if(state.kind==='loading') return <div className="vs"><TouristTopBar/><Skeleton label="Loading dashboard"/></div>;
   if(state.kind!=='ok'||state.data?.userId!==user||!isUserRole(state.data.role))
-    return <Workspace retry={reload}/>;
+    return requested ? <RoleAccess requested={requested} retry={reload}/> : <Workspace retry={reload}/>;
+  if (requested && state.data.role !== requested)
+    return <RoleAccess requested={requested} account={state.data.role} retry={reload}/>;
   return <Workspace key={state.data.role} account={state.data.role}/>;
 }
 
@@ -94,6 +99,7 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
         <div className="alai-heading">
           <div><strong>{workspace.title}</strong><h1 className="vs-h2">{beach?.name ?? 'Choose a beach'}</h1>
           <small>{region?.name} · India</small></div>
+          {beach && <>
           <span className="alai-source" data-demo={showSimulated||['create','exercises','history'].includes(panel)}>
             <VisitorIcon name={showSimulated?'warning':panel==='conditions'?'wave':'info'} size={18}/>
             {showSimulated?'Simulated map':panel==='conditions'?'Modelled forecast':
@@ -101,8 +107,9 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
              panel==='info'?'Published notices':panel==='alerts'?'Inbox':
              panel==='exercises' && role==='tourist'?'Reports & simulations':'Simulation only'}
           </span>
-          <button className="vs-btn" aria-controls="beaches" aria-expanded={picker||!beach}
+          <button className="vs-btn" aria-controls="beaches" aria-expanded={picker}
             onClick={()=>setPicker(!picker)}>Change beach</button>
+          </>}
         </div>
         <section id="beaches" hidden={!picker && !!beach} aria-label="Select a beach">
           <div className="vs-card vs-pad-lg">
@@ -115,7 +122,7 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
           </div>
         </section>
 
-        <nav className="alai-nav" aria-label={workspace.title}>
+        {beach && <nav className="alai-nav" aria-label={workspace.title}>
           {role==='authority' && <a href="/dashboard">Monitoring dashboard →</a>}
           {workspace.links.map(([key,label])=><button key={key} aria-pressed={panel===key}
             className={key==='create'&&role==='tourist'?'alai-sos':''}
@@ -123,7 +130,7 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
             <VisitorIcon size={18} name={key==='create'&&role==='tourist'?'lifebuoy':key==='history'?'clock':
               key==='map'?'flag':key==='alerts'?'bell':key==='help'?'warning':key==='conditions'?'wave':
               key==='exercises'?'person':'info'}/>{label}</button>)}
-        </nav>
+        </nav>}
         {showSimulated && <p className="alai-demo" role="status">Simulated zones · Examples only</p>}
         {(account || retry) && <Suspense fallback={<Skeleton label="Loading inbox"/>}><ExerciseInbox priority={panel==='alerts'} choose={(id,track,history)=>{
           chooseBeach(id);

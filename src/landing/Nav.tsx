@@ -1,16 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { Dashboards } from './Dashboards';
 import { ThemeSelector } from '../components/ui/ThemeSelector';
 import { useMediaQuery, useWindowScrolled } from '../hooks/browserHooks';
 import { NAV_LINKS } from './content';
 
-// The full bar (brand, four links, theme selector, two buttons) needs about 1,010px of content
-// width. Below this the menu button is used instead, so nothing can run off the screen.
 const COMPACT_QUERY = '(max-width: 1120px)';
 
 type NavProps = {
-  /** Sign-in controls supplied by the app (kept out of this component so auth stays in one place). */
-  authSlot?: ReactNode;
   activeId: string | null;
 };
 
@@ -26,7 +22,7 @@ function BrandMark() {
   );
 }
 
-export function Nav({ authSlot, activeId }: NavProps) {
+export function Nav({ activeId }: NavProps) {
   const isCompact = useMediaQuery(COMPACT_QUERY);
   const scrolled = useWindowScrolled(8);
   const [open, setOpen] = useState(false);
@@ -86,7 +82,12 @@ export function Nav({ authSlot, activeId }: NavProps) {
           <span className="bs-brand__text">Alai</span>
         </a>
 
-        {isCompact ? (
+        {!isCompact && <>
+          <ul className="bs-nav__links">{links}</ul>
+          <div className="bs-nav__theme"><ThemeSelector /></div>
+        </>}
+        <Dashboards onOpen={() => setOpen(false)} />
+        {isCompact && (
           <button
             ref={buttonRef}
             type="button"
@@ -97,14 +98,6 @@ export function Nav({ authSlot, activeId }: NavProps) {
           >
             {menuOpen ? 'CLOSE' : 'MENU'}
           </button>
-        ) : (
-          <>
-            <ul className="bs-nav__links">{links}</ul>
-            <div className="bs-nav__theme">
-              <ThemeSelector />
-            </div>
-            {authSlot ? <div className="bs-nav__auth">{authSlot}</div> : null}
-          </>
         )}
       </div>
 
@@ -115,7 +108,6 @@ export function Nav({ authSlot, activeId }: NavProps) {
             <div className="bs-nav__theme bs-nav__theme--panel">
               <ThemeSelector />
             </div>
-            {authSlot ? <div className="bs-nav__panel-auth">{authSlot}</div> : null}
           </div>
         </div>
       ) : null}

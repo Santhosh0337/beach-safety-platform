@@ -1,14 +1,9 @@
+import {riskLabels} from '../../../shared/riskLabels';
 import { pointInRing, ringCentre, type Position } from '../../../shared/geo/shoreline';
 import { displayLevel, type BeachZone, type ZoneLevel } from '../../../shared/geo/zones';
 
 /** Short wording drawn on the map. Meaning never rests on colour alone. */
-export const ZONE_STATUS_SHORT: Record<ZoneLevel, string> = {
-  green: 'Lower assessed risk',
-  yellow: 'Caution',
-  orange: 'Elevated',
-  red: 'High risk',
-  gray: 'Unassessed',
-};
+export const ZONE_STATUS_SHORT: Record<ZoneLevel, string> = riskLabels;
 
 export interface ZoneLabelParts {
   /** Section letter (A, B, C, D), or null for a beach-wide zone. */

@@ -1,3 +1,4 @@
+import {riskLabels} from '../../shared/riskLabels';
 import {Skeleton} from '../Skeleton';
 import { RiskIcon } from '../components/ui/icons';
 import { formatAge, formatDateTime } from './format';
@@ -5,13 +6,7 @@ import type { RiskLevel, RiskResponse } from './types';
 import { useResource } from './useResource';
 import { VisitorIcon } from './visitorIcons';
 
-const LABELS: Record<RiskLevel, string> = {
-  red: 'Critical',
-  orange: 'Elevated',
-  yellow: 'Moderate',
-  green: 'Lower assessed risk (provisional)',
-  gray: 'Not assessed',
-};
+const LABELS: Record<RiskLevel, string> = riskLabels;
 
 const LIMITATION =
   'This is a prototype sea-state indicator built from one modelled forecast (wave height, period, direction, swell and wind-wave information, and data freshness). Its thresholds are illustrative and not validated. It cannot detect rip currents or local hazards, it is not an official assessment, and a lower reading never means the beach is safe. Check posted signs and any lifeguard guidance on the beach.';
