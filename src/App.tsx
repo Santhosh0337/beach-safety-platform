@@ -4,7 +4,7 @@ import './styles/shared.css';
 import {Skeleton} from './Skeleton';
 import './styles/workspaces.css';
 import { useApiHealth } from './hooks/useApiHealth';
-import { LandingPage } from './landing';
+const LandingPage=lazy(()=>import('./landing/LandingPage'));
 const TouristPage=lazy(()=>import('./tourist/TouristPage').then(m=>({default:m.TouristPage})));
 const AuthorityGate=lazy(()=>import('./features/monitoring/AuthorityGate').then(m=>({default:m.AuthorityGate})));
 
@@ -14,7 +14,7 @@ function getCurrentPath() {
 
 export default function App() {
   const [path, setPath] = useState(getCurrentPath);
-  const health = useApiHealth();
+
 
   useEffect(() => {
     const handlePopState = () => setPath(getCurrentPath());
@@ -103,6 +103,7 @@ export default function App() {
 
   if (path !== '/dashboard') {
     return (
+      <Suspense fallback={<Skeleton label="Opening Alai"/>}>
       <LandingPage
         authSlot={
           <>
@@ -116,8 +117,14 @@ export default function App() {
           </>
         }
       />
+      </Suspense>
     );
   }
 
+  return <MonitoringRoute/>;
+}
+
+function MonitoringRoute(){
+  const health=useApiHealth();
   return <Suspense fallback={<Skeleton label="Opening monitoring"/>}><AuthorityGate health={health} /></Suspense>;
 }

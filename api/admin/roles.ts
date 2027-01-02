@@ -1,3 +1,4 @@
+import {allowWrite} from '../../server/policy.js';
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateClerkRequest } from '../../server/auth/clerk.js';
@@ -42,6 +43,7 @@ export default async function handler(
       return;
     }
 
+    if(!allowWrite(req,res,auth.userId,'admin')) return;
     const body = req.body as {
       clerkUserId?: unknown;
       role?: unknown;
@@ -49,7 +51,9 @@ export default async function handler(
     };
 
     if (
+      !body || Object.keys(body).some(k=>!['clerkUserId','role','authorityScope'].includes(k)) ||
       typeof body?.clerkUserId !== 'string' ||
+      body.clerkUserId.length>128 ||
       !/^user_[a-zA-Z0-9_-]+$/.test(body.clerkUserId) ||
       !isUserRole(body.role)
     ) {

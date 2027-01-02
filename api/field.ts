@@ -1,3 +1,4 @@
+import {allowWrite} from '../server/policy.js';
 import type { VercelRequest,VercelResponse } from '@vercel/node';
 import { ObjectId, type Filter } from 'mongodb';
 import { authenticateClerkRequest } from '../server/auth/clerk.js';
@@ -16,6 +17,7 @@ export default async function handler(req:VercelRequest,res:VercelResponse) {
     const session=await authenticateClerkRequest(req);
     const auth=session.status==='signed-in'?session.toAuth():null;
     if(!auth?.isAuthenticated || !auth.userId) return fail(401,'Sign in first');
+    if(!allowWrite(req,res,auth.userId,'field')) return;
     const user=auth.userId, access=await getUserAccess(user), now=new Date();
     const beachId=new URL(req.url??'/','http://localhost').searchParams.get('beachId');
     if(!beachId && req.method==='GET' && new URL(req.url??'/','http://localhost').searchParams.get('inbox')==='1'){
@@ -60,7 +62,7 @@ export default async function handler(req:VercelRequest,res:VercelResponse) {
       await col.insertOne(row);
       return res.status(201).json({saved:true});
     }
-    if(typeof b.id!=='string'||!/^[a-f0-9]{24}$/.test(b.id)||!Number.isSafeInteger(b.version)) return fail(400,'Invalid revision');
+    if((b.guard!==undefined && b.guardId!==undefined) || typeof b.id!=='string'||!/^[a-f0-9]{24}$/.test(b.id)||!Number.isSafeInteger(b.version)) return fail(400,'Invalid revision');
     const filter={...scope,_id:new ObjectId(b.id),version:b.version};
     const job=await col.findOne(filter);
     if(!job) return fail(409,'Record unavailable or changed. Refresh.');

@@ -1,3 +1,4 @@
+import {allowWrite} from '../server/policy.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateClerkRequest } from '../server/auth/clerk.js';
 import { getUserAccess } from '../server/auth/roles.js';
@@ -17,6 +18,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     if (state.status !== 'signed-in') { res.status(401).json({ error: 'Unauthorized' }); return; }
     const auth = state.toAuth();
     if (!auth.isAuthenticated || !auth.userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if(!allowWrite(req,res,auth.userId,'hazards')) return;
     const allowed = authorizedBeachIds(await getUserAccess(auth.userId));
     if (!allowed.length) { res.status(403).json({ error: 'Forbidden' }); return; }
     const params = new URL(req.url ?? '/', 'http://localhost').searchParams;

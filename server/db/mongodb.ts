@@ -17,20 +17,21 @@ declare global {
   var _mongoClientPromise: Promise<MongoClient> | undefined;
 }
 
-const client = new MongoClient(uri);
-
-const clientPromise =
-  globalThis._mongoClientPromise ?? client.connect();
-
-if (process.env.NODE_ENV !== 'production') {
-  globalThis._mongoClientPromise = clientPromise;
-}
-
+// Share concurrent callers, but allow a new attempt after a failed connection.
 export async function getDb(): Promise<Db> {
-  const connectedClient = await clientPromise;
-  return connectedClient.db(dbName);
+  const pending = globalThis._mongoClientPromise ??=
+    new MongoClient(uri!, {serverSelectionTimeoutMS: 10000}).connect();
+  try {
+    return (await pending).db(dbName);
+  } catch (error) {
+    if (globalThis._mongoClientPromise === pending) globalThis._mongoClientPromise = undefined;
+    throw error;
+  }
 }
 
 export async function closeMongoClient(): Promise<void> {
-  await client.close();
+  const pending = globalThis._mongoClientPromise;
+  globalThis._mongoClientPromise = undefined;
+  const client = await pending?.catch(() => undefined);
+  await client?.close();
 }

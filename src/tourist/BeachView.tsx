@@ -1,15 +1,16 @@
 import type { Beach } from '../../shared/geo/beaches';
-import {lazy,Suspense} from 'react';
+import {OnDemand} from './OnDemand';
+import {lazy,Suspense,useState} from 'react';
 import {Skeleton} from '../Skeleton';
 import type {Panel} from './workspaces';
 import type {UserRole} from '../../shared/access';
 const BeachZoneMap=lazy(()=>import('../features/map/BeachZoneMap').then(m=>({default:m.BeachZoneMap})));
-import { BeachOverview } from './BeachOverview';
+const BeachOverview=lazy(()=>import('./BeachOverview').then(m=>({default:m.BeachOverview})));
 import { ConditionTiles } from './ConditionTiles';
-import { ReportEntry } from './ReportEntry';
+const ReportEntry=lazy(()=>import('./ReportEntry').then(m=>({default:m.ReportEntry})));
 import { RiskCard } from './RiskCard';
-import { FieldDesk } from '../FieldDesk';
-import { CoastPanel } from '../CoastPanel';
+const FieldDesk=lazy(()=>import('../FieldDesk').then(m=>({default:m.FieldDesk})));
+const CoastPanel=lazy(()=>import('../CoastPanel').then(m=>({default:m.CoastPanel})));
 import { VisitorIcon } from './visitorIcons';
 
 /**
@@ -26,9 +27,13 @@ export function BeachView({
   showSimulated: boolean;
   onToggleSimulated: (value: boolean) => void;
 }) {
+  const [coverage,setCoverage]=useState(false);
+  const notices=panel==='info'||(role==='fisherman' && panel==='conditions');
+  const desk=['create','exercises','history'].includes(panel);
   return (
     <>
       <div id="overview" hidden={panel!=='conditions'}>
+      {panel==='conditions' && <>
       {role==='fisherman' && <p className="alai-demo">Fishing suitability is unassessed. Review restrictions and wind before planning a trip.</p>}
       <section id="conditions" className="vs-section" aria-labelledby="vs-conditions-title">
         <div className="vs-section__head">
@@ -54,7 +59,11 @@ export function BeachView({
         )}
       </section>
 
-      <details><summary>Location and data coverage</summary><BeachOverview beach={beach}/></details>
+      <details open={coverage} onToggle={e=>setCoverage(e.currentTarget.open)}>
+        <summary>Location and data coverage</summary>
+        {coverage && <Suspense fallback={<Skeleton/>}><BeachOverview beach={beach}/></Suspense>}
+      </details>
+      </>}
       </div>
       <section hidden={panel!=='map'} id="map" className="vs-section" aria-labelledby="vs-map-title">
         <div className="vs-section__head">
@@ -76,14 +85,14 @@ export function BeachView({
         {panel==='map' && <Suspense fallback={<Skeleton label="Loading map"/>}><BeachZoneMap beach={beach} includeSimulated={showSimulated} variant="visitor" /></Suspense>}
       </section>
 
-      <section hidden={panel!=='info' && !(role==='fisherman'&&panel==='conditions')} id="info" className="vs-section" aria-labelledby="vs-info-title">
+      <section hidden={!notices} id="info" className="vs-section" aria-labelledby="vs-info-title">
         <div className="vs-section__head">
           <h2 id="vs-info-title" className="vs-h2">
             Hazards, advisories and facilities
           </h2>
           <p className="vs-hint">Check the source and expiry of each entry.</p>
         </div>
-        <CoastPanel beachId={beach.id} />
+        {notices && <Suspense fallback={<Skeleton/>}><CoastPanel beachId={beach.id} /></Suspense>}
       </section>
 
       <section hidden={panel!=='help'} id="help" className="vs-section" aria-labelledby="vs-help-title">
@@ -110,14 +119,18 @@ export function BeachView({
           </div>
           <div className="vs-panel">
             <div className="vs-panel__inner">
-              {showSimulated ? <p>Turn demonstration mode off to submit a report.</p> : <ReportEntry beachId={beach.id} beachName={beach.name} />}
+              <OnDemand active={panel==='help'}>
+                {showSimulated ? <p>Turn demonstration mode off to submit a report.</p> : <ReportEntry beachId={beach.id} beachName={beach.name} />}
+              </OnDemand>
             </div>
           </div>
         </div>
       </section>
-      <div id="exercises" hidden={!['create','exercises','history'].includes(panel)}>
+      <div id="exercises" hidden={!desk}>
+        <OnDemand active={desk}>
         <FieldDesk beachId={beach.id} mode={panel==='create'?'create':panel==='history'?'history':
           role==='lifeguard'||role==='fisherman'?'active':'all'} onCreated={onCreated}/>
+        </OnDemand>
       </div>
     </>
   );

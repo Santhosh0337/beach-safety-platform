@@ -1,13 +1,14 @@
-import { ExerciseInbox } from '../FieldDesk';
+import { InboxSignIn } from './InboxSignIn';
+const ExerciseInbox=lazy(()=>import('../FieldDesk').then(m=>({default:m.ExerciseInbox})));
 import {useAuth} from '@clerk/react';
 import {isUserRole,type UserProfile,type UserRole} from '../../shared/access';
 import {useResource} from './useResource';
 import {Skeleton} from '../Skeleton';
 import {resolvePanel,workspaces,type Panel} from './workspaces';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { getBeach } from '../../shared/geo/beaches';
 import { getRegion } from '../../shared/geo/states';
-import { RegionBeachPicker } from '../features/geo/RegionBeachPicker';
+const RegionBeachPicker=lazy(()=>import('../features/geo/RegionBeachPicker').then(m=>({default:m.RegionBeachPicker})));
 import { useBeachSelection } from '../features/geo/useBeachSelection';
 import { BeachView } from './BeachView';
 
@@ -33,9 +34,11 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
   const role=account ?? 'tourist';
   const workspace=workspaces[role];
   const [panel,setPanel]=useState(()=>resolvePanel(role,window.location.hash));
+  const [inboxLink,setInboxLink]=useState(location.hash==='#notifications');
   const [picker,setPicker]=useState(window.location.hash==='#beaches');
   useEffect(()=>{
     const sync=()=>{
+      setInboxLink(location.hash==='#notifications');
       if(location.hash==='#beaches') setPicker(true);
       else if(location.hash!=='#notifications') {
         setPanel(resolvePanel(role,location.hash));
@@ -47,6 +50,7 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
     return ()=>{window.removeEventListener('hashchange',sync);window.removeEventListener('popstate',sync);};
   },[role]);
   function select(next:Panel) {
+    setInboxLink(false);
     if(next==='alerts') {
       const alerts=document.querySelector<HTMLDetailsElement>('#notifications');
       if(alerts) alerts.open=true;
@@ -85,6 +89,7 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
       </div>
 
       <main id="main" className="vs-main vs-wrap" tabIndex={-1}>
+        {inboxLink && !account && !retry && <InboxSignIn onDismiss={()=>select(workspace.links[0][0])}/>}
         {retry && <p role="alert">Account role unavailable. <button className="vs-btn" onClick={retry}>Retry profile</button></p>}
         <div className="alai-heading">
           <div><strong>{workspace.title}</strong><h1 className="vs-h2">{beach?.name ?? 'Choose a beach'}</h1>
@@ -101,12 +106,12 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
         </div>
         <section id="beaches" hidden={!picker && !!beach} aria-label="Select a beach">
           <div className="vs-card vs-pad-lg">
-            <RegionBeachPicker
+            {(picker || !beach) && <Suspense fallback={<Skeleton label="Loading beaches"/>}><RegionBeachPicker
               stateCode={selection.stateCode}
               beachId={selection.beachId}
               onStateChange={id=>{setPicker(true);setShowSimulated(false);chooseState(id);}}
               onBeachChange={id=>{chooseBeach(id);setPicker(false);setShowSimulated(false);}}
-            />
+            /></Suspense>}
           </div>
         </section>
 
@@ -120,10 +125,10 @@ function Workspace({account,retry}:{account?:UserRole;retry?:()=>void}) {
               key==='exercises'?'person':'info'}/>{label}</button>)}
         </nav>
         {showSimulated && <p className="alai-demo" role="status">Simulated zones · Examples only</p>}
-        <ExerciseInbox priority={panel==='alerts'} choose={(id,track,history)=>{
+        {(account || retry) && <Suspense fallback={<Skeleton label="Loading inbox"/>}><ExerciseInbox priority={panel==='alerts'} choose={(id,track,history)=>{
           chooseBeach(id);
           select(history&&(role==='lifeguard'||role==='fisherman')?'history':track?'exercises':'conditions');
-        }}/>
+        }}/></Suspense>}
         {beach ? (
           <BeachView role={role} panel={panel} onCreated={()=>select('exercises')} key={beach.id} beach={beach} showSimulated={showSimulated} onToggleSimulated={setShowSimulated} />
         ) : (

@@ -81,6 +81,7 @@ export function useResource<T>(path: string, authenticated: boolean) {
 
           throw Object.assign(
             new Error(
+              response.status===401 ? 'Sign in again to continue.' :
               errorBody?.message ??
                 errorBody?.error ??
                 `Request failed (${response.status})`,
@@ -98,7 +99,9 @@ export function useResource<T>(path: string, authenticated: boolean) {
         const body = (error as Error & { body?: ApiErrorBody }).body;
         setState({
           kind: 'error',
-          message: error instanceof Error ? error.message : 'Request failed',
+          message: error instanceof Error && error.name==='TimeoutError' ? 'The request timed out. Refresh to retry.' :
+            error instanceof TypeError ? 'Connection failed. Check your network and retry.' :
+            error instanceof Error ? error.message : 'Request failed',
           ...(body ? { body } : {}),
         });
       }

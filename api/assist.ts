@@ -1,3 +1,4 @@
+import {allowWrite} from '../server/policy.js';
 import type { VercelRequest,VercelResponse } from '@vercel/node';
 import { ObjectId } from 'mongodb';
 import { authenticateClerkRequest } from '../server/auth/clerk.js';
@@ -14,6 +15,7 @@ export default async function handler(req:VercelRequest,res:VercelResponse) {
     const session=await authenticateClerkRequest(req);
     const auth=session.status==='signed-in'?session.toAuth():null;
     if(!auth?.isAuthenticated||!auth.userId) return fail(401,'Sign in first');
+    if(!allowWrite(req,res,auth.userId,'assist')) return;
     const allowed=authorizedBeachIds(await getUserAccess(auth.userId));
     if(!allowed.length) return fail(403,'Authority access required');
     const {kind,id,approved}=req.body??{};

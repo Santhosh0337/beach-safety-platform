@@ -21,40 +21,10 @@ import assistHandler from '../api/assist';
 import coastHandler from '../api/coast';
 import hazardsHandler from '../api/hazards';
 
+import {protect,safeError} from './http.js';
+
 const app = express();
-
-app.use(express.json());
-
-const allowedOrigins = new Set([
-  'https://beach-safety-platform.vercel.app',
-  'http://localhost:5173',
-  // Optional extra origins (for example a Vercel preview or custom domain), comma separated.
-  ...(process.env.CORS_ALLOWED_ORIGINS ?? '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
-]);
-
-app.use((req: Request, res: Response, next: NextFunction) => {
-  const origin = req.headers.origin;
-
-  if (origin && allowedOrigins.has(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Content-Type, Authorization',
-    );
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
-  }
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
-    return;
-  }
-
-  next();
-});
+protect(app);
 
 function adaptVercelHandler(
   handler: (
@@ -91,23 +61,8 @@ app.get('/', (_req: Request, res: Response) => {
   });
 });
 
-app.use(
-  (
-    error: unknown,
-    _req: Request,
-    res: Response,
-    next: NextFunction,
-  ) => {
-    console.error('Unhandled API error:', error instanceof Error ? error.name : 'unknown');
-
-    if (res.headersSent) {
-      next(error);
-      return;
-    }
-
-    res.status(500).json({ error: 'Internal server error' });
-  },
-);
+app.use((_req,res)=>{res.status(404).json({error:'Not found'});});
+app.use(safeError);
 
 const port = Number(process.env.PORT) || 3000;
 

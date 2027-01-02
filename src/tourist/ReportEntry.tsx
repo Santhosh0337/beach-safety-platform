@@ -54,6 +54,7 @@ export function ReportEntry({ beachId, beachName }: { beachId: string; beachName
       if (!token) throw new Error('no token');
       const response = await fetch(`${API_BASE_URL}/api/reports`, {
         method: 'POST',
+        signal: AbortSignal.timeout(22000),
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ beachId, category, description: text }),
       });
@@ -72,7 +73,9 @@ export function ReportEntry({ beachId, beachName }: { beachId: string; beachName
       }
       setState({
         kind: 'error',
-        message: body?.message ?? `The report was not recorded (HTTP ${response.status}).`,
+        message: response.status===401 ? 'Sign in again to submit your report.' :
+          response.status===429 ? 'Too many reports. Wait a minute before trying again.' :
+          body?.message ?? `The report was not recorded (HTTP ${response.status}).`,
         fields: body?.fields ?? {},
       });
     } catch {

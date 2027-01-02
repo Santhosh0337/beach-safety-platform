@@ -1,3 +1,4 @@
+import {allowWrite} from '../server/policy.js';
 import type { VercelRequest,VercelResponse } from '@vercel/node';
 import { authenticateClerkRequest } from '../server/auth/clerk.js';
 import { getUserAccess } from '../server/auth/roles.js';
@@ -16,6 +17,7 @@ export default async function handler(req:VercelRequest,res:VercelResponse) {
     const session=await authenticateClerkRequest(req);
     const auth=session.status==='signed-in'?session.toAuth():null;
     if(!auth?.isAuthenticated || !auth.userId) return fail(401,'Sign in first');
+    if(!allowWrite(req,res,auth.userId,'notifications')) return;
     const user=auth.userId, db=await getDb(), now=new Date();
     const col=subscriptions(db);
     const publicKey=config()?.publicKey ?? null;

@@ -40,6 +40,10 @@ function useActiveSection(ids: readonly string[]): string | null {
 
 export default function LandingPage({ authSlot }: LandingPageProps) {
   const activeId = useActiveSection(SECTION_IDS);
+  useEffect(()=>{
+    const id=window.location.hash.slice(1);
+    if(id) document.getElementById(id)?.scrollIntoView();
+  },[]);
 
   return (
     <div className="bs-landing">

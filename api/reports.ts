@@ -1,3 +1,4 @@
+import {allowWrite} from '../server/policy.js';
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ObjectId } from 'mongodb';
@@ -95,6 +96,7 @@ export default async function handler(
       return;
     }
 
+    if(!allowWrite(req,res,auth.userId,'reports')) return;
     if (req.method === 'GET') {
       const beachIds = authorizedBeachIds(await getUserAccess(auth.userId));
 
